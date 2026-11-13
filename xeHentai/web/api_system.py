@@ -25,7 +25,7 @@ async def get_info(request: Request):
         queue_waiting=len(tc._waiting_set),
         queue_processing=len(tc._running_set),
         proxy_enabled=xeH.proxy is not None,
-        proxy_count=len(xeH.proxy.proxies) if xeH.proxy else 0,
+        proxy_server=xeH.proxy.addr if xeH.proxy else "",
         has_login=xeH.has_login,
     )
 

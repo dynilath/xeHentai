@@ -37,7 +37,7 @@ err_msg = {
 
 ERR_NOMSG = "未指定的错误，错误号 %d"
 
-PROXY_CANDIDATE_CNT = "代理池中有%d个代理"
+PROXY_CONFIGURED = "使用代理: %s"
 
 TASK_PUT_INTO_WAIT = "任务 #%s 已存在, 加入等待队列"
 TASK_ERROR = "任务 #%s 发生错误: %s"
@@ -77,7 +77,7 @@ THREAD_SWEEP_OUT = "绅士-%s 挂了, 不再理它"
 
 QUEUE = "队列"
 
-PROXY_DISABLE_BANNED = "禁用了一个被ban的代理，将在约%s秒后恢复"
+PROXY_COOLING_DOWN = "代理被ban，将在约%s秒后恢复"
 
 # forked i18n items
 DF_FULLY_MATCHED = "[guid={guid}] 任务找到完全匹配的压缩包 (相同的 gid/hash)，位于 {path}"
@@ -123,10 +123,9 @@ config_tags = {
     "jpn_title": "优先使用日文标题",
     "delete_task_files": "删除任务时同时删除已下载的文件",
     "proxy_section": "代理设置",
-    "proxy_servers": '代理服务器列表，例如: ["http://127.0.0.1:7890"]',
+    "proxy_server": '单个代理地址，例如: "http://127.0.0.1:7890"（留空则不使用代理）',
     "proxy_image": "代理也用于图片下载",
     "proxy_image_only": "仅代理图片下载，不代理页面请求",
-    "proxy_heal_after": "连续成功多少次后完全恢复代理",
     "performance_section": "性能 / 并发设置",
     "scan_thread_cnt": "扫描页面线程数",
     "download_thread_cnt": "下载图片线程数",

@@ -9,7 +9,7 @@ from .reuse_index import ReuseIndexHandle
 from .task import Task
 
 from .util.logger import Logger
-from .proxy import ProxyPool
+from .proxy import Proxy
 
 
 class HostInterface(Protocol):
@@ -22,8 +22,8 @@ class HostInterface(Protocol):
     config: Dict[str, Any]
     """Global runtime configuration."""
 
-    proxy: Optional[ProxyPool]
-    """Proxy configuration/pool."""
+    proxy: Optional[Proxy]
+    """The single configured proxy, or None for direct connections."""
 
     headers: Dict[str, str]
     """HTTP headers to use in requests."""
@@ -52,7 +52,7 @@ class HostInterface(Protocol):
         """Create, register, and enqueue a new task. Returns (error_code, guid_or_none)."""
         ...
 
-    def _save_session(self,*, task=False, proxy_store=False, cookies=False, guid: Optional[str]=None) -> List[str]:
+    def _save_session(self,*, task=False, cookies=False, guid: Optional[str]=None) -> List[str]:
         """Save the current session state."""
         ...
 

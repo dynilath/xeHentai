@@ -265,7 +265,7 @@ def create_app(xeH: HostProtocol) -> FastAPI:
             "waiting_count": len(tc._waiting_set),
             "processing_count": len(tc._running_set),
             "proxy_enabled": xeH.proxy is not None,
-            "proxy_count": len(xeH.proxy.proxies) if xeH.proxy else 0,
+            "proxy_server": xeH.proxy.addr if xeH.proxy else "",
             "recent_tasks": recent,
         }
 

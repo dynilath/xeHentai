@@ -95,8 +95,7 @@ class VisibleOnlyInExhentaiException(CrawlerException):
 
 class IPBannedException(CrawlerException):
     """Raised when the server reports the client's IP address has been temporarily banned.
-    Should switch to the next proxy and retry the request with reloaded URL.
-    The necessary waiting is handled by the proxy control logic.
+    The single configured proxy is put on cooldown; retry after it expires.
     """
 
     def __init__(self, url, reason=None):
@@ -118,8 +117,7 @@ class QuotaExceededException(CrawlerException):
     The reason attribute describes which detection heuristic fired:
     HTTP 509, a known quota-page content-length fingerprint, a 509.gif URL,
     or the 'exceeded your image viewing limits' text in the response body.
-    Should switch to the next proxy and retry the request with reloaded URL.
-    The necessary waiting is handled by the proxy control logic.
+    The single configured proxy is put on cooldown; retry after it expires.
     """
 
     def __init__(self, url, reason=None):

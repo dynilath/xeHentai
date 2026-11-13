@@ -9,7 +9,7 @@ from .exceptions import (
     RequestRetryExhaustedException,
 )
 from .i18n import i18n
-from .proxy import ProxyPool, ProxyPoolDepleted
+from .proxy import Proxy, ProxyCoolingDown
 from .util.logger import Logger
 
 import random
@@ -81,7 +81,7 @@ class HttpRequest(object):
         stream=False,
         retry=2,
         timeout=10,
-        proxy: Optional[ProxyPool] = None,
+        proxy: Optional[Proxy] = None,
         proxy_wait=False,
         logger: Optional[Logger] = None,
         logger_prefix=None,
@@ -97,7 +97,6 @@ class HttpRequest(object):
         final_url: Optional[str] = None
 
         while retry_count < retry:
-            proxy_control = None
             current_url = url_history[-1]
 
             if not current_url:
@@ -105,11 +104,11 @@ class HttpRequest(object):
 
             try:
                 if proxy:
-                    f, proxy_control = proxy.proxied_request(
+                    f: Callable[..., requests.Response] = proxy.proxied_request(
                         self.session, wait=proxy_wait
                     )
                 else:
-                    f: Callable[..., requests.Response] = self.session.request
+                    f = self.session.request
 
                 r = f(
                     method,
@@ -124,10 +123,8 @@ class HttpRequest(object):
                 if not stream:
                     content = r.content
 
-            except ProxyPoolDepleted as ex:
+            except ProxyCoolingDown as ex:
                 last_ex = ex
-                if proxy_control is not None:
-                    proxy_control.fail()
                 logger.debug(
                     "%s %s %s: %s" % (logger_prefix, method, current_url, str(ex))
                 )
@@ -140,8 +137,6 @@ class HttpRequest(object):
                 )
                 if _is_retryable_request_exception(ex):
                     last_ex = ex
-                    if proxy_control is not None:
-                        proxy_control.fail()
                     time.sleep(random.random() + 0.618)
                     retry_count += 1
                     continue
@@ -185,25 +180,22 @@ class HttpRequest(object):
             ):
                 raise LoginRequiredException(url=current_url)
 
-            if proxy_control is not None:
+            if proxy is not None:
                 if content_length < 1024 and re.search(
                     r"Your IP address has been temporarily banned", r.text
                 ):
                     _t = util.parse_human_time(r.text)
-                    logger.info(i18n.PROXY_DISABLE_BANNED % _t)
-                    proxy_control.cooldown(seconds=_t)
+                    logger.info(i18n.PROXY_COOLING_DOWN % _t)
+                    proxy.cooldown(seconds=_t)
                     retry_count += 1
                     continue
                 elif content_length < 1024 and _is_509gif(r.text):
-                    proxy_control.cooldown(seconds=3600)
+                    proxy.cooldown(seconds=3600)
                     retry_count += 1
                     continue
                 elif content_length == 0 and r.status_code == 200:
-                    proxy_control.fail()
                     retry_count += 1
                     continue
-
-                proxy_control.success()
 
             r.encoding = "utf-8"
             final_url = r.url

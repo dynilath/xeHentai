@@ -18,6 +18,13 @@
                     <input type="text" name="log_path" value="{{ config.get('log_path', 'eh.log') }}"
                            class="w-full rounded-lg border border-gray-300 px-4 py-2 text-sm">
                 </div>
+                <div class="col-span-2">
+                    <label class="block text-sm font-medium text-gray-700 mb-1">Proxy Server</label>
+                    <input type="text" name="proxy" value="{{ config.get('proxy', '') }}"
+                           placeholder="http://127.0.0.1:7890"
+                           class="w-full rounded-lg border border-gray-300 px-4 py-2 text-sm">
+                    <p class="text-xs text-gray-500 mt-1">Only one proxy is supported. Leave empty to connect directly.</p>
+                </div>
                 <div>
                     <label class="block text-sm font-medium text-gray-700 mb-1">Scan Threads</label>
                     <input type="number" name="scan_thread_cnt" value="{{ config.get('scan_thread_cnt', 1) }}" min="1" max="20"
@@ -83,6 +90,18 @@
                     <input type="checkbox" name="delete_task_files" value="true"
                            {% if config.get('delete_task_files') %}checked{% endif %} class="rounded border-gray-300">
                     <span class="text-sm text-gray-700">Delete files on task removal</span>
+                </label>
+                <label class="flex items-center gap-2">
+                    <input type="hidden" name="proxy_image" value="false">
+                    <input type="checkbox" name="proxy_image" value="true"
+                           {% if config.get('proxy_image', True) %}checked{% endif %} class="rounded border-gray-300">
+                    <span class="text-sm text-gray-700">Use proxy for image downloads</span>
+                </label>
+                <label class="flex items-center gap-2">
+                    <input type="hidden" name="proxy_image_only" value="false">
+                    <input type="checkbox" name="proxy_image_only" value="true"
+                           {% if config.get('proxy_image_only') %}checked{% endif %} class="rounded border-gray-300">
+                    <span class="text-sm text-gray-700">Proxy images only (not pages)</span>
                 </label>
                 <label class="flex items-center gap-2">
                     <input type="hidden" name="subscription_enabled" value="false">

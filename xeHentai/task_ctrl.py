@@ -747,7 +747,7 @@ class TaskControl:
 
         if self._task_should_abort(task):
             raise TaskAbort("task aborted after stage_check_archive_phase1")
-        self._host._save_session(task=True, proxy_store=True, guid=task_guid)
+        self._host._save_session(task=True, guid=task_guid)
 
         self.logger.info(
             i18n.TASK_TITLE.format(guid=task_guid, gid=task.gid, title=task.meta.title)
@@ -801,7 +801,7 @@ class TaskControl:
 
             if self._task_should_abort(task):
                 raise TaskAbort("task aborted before build_page_queue")
-            self._host._save_session(task=True, proxy_store=True, guid=task_guid)
+            self._host._save_session(task=True, guid=task_guid)
 
             task.set_phase_state(TASK_STATE_SCAN_IMG)
             self._emit_ws_task_state_change(task, task_guid)
@@ -822,7 +822,7 @@ class TaskControl:
             await self._image_scan_download_async(task, task_guid, req)
             if self._task_should_abort(task):
                 raise TaskAbort("task aborted before make_archive")
-            self._host._save_session(task=True, proxy_store=True, guid=task_guid)
+            self._host._save_session(task=True, guid=task_guid)
             task.set_phase_state(TASK_STATE_MAKE_ARCHIVE)
             self._emit_ws_task_state_change(task, task_guid)
 
@@ -841,7 +841,7 @@ class TaskControl:
                     time=time.time() - start_time,
                 )
             )
-            self._host._save_session(task=True, proxy_store=True, guid=task_guid)
+            self._host._save_session(task=True, guid=task_guid)
             if pth:
                 reuse_index.add_zip_to_reuse_index(self._host.global_reuse_index, pth)
 
@@ -851,7 +851,7 @@ class TaskControl:
         self.logger.info(i18n.TASK_FINISHED.format(guid=task.guid, gid=task.gid))
 
         task.cleanup_download_info()
-        self._host._save_session(task=True, proxy_store=True, guid=task_guid)
+        self._host._save_session(task=True, guid=task_guid)
 
         return
 
@@ -961,7 +961,7 @@ class TaskControl:
                     return
                 finally:
                     # ensure any necessary cleanup or state saving happens after each attempt, even if an unexpected exception occurs
-                    self._host._save_session(task=True, proxy_store=True, guid=task_guid)
+                    self._host._save_session(task=True, guid=task_guid)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -970,11 +970,10 @@ class TaskControl:
             if task:
                 task.set_phase_state(TASK_STATE_FAILED)
                 self.mark_task_processed(task_guid)
-                self._host._save_session(task=True, proxy_store=True, guid=task_guid)
+                self._host._save_session(task=True, guid=task_guid)
 
     async def _run_loop_async(self):
         """Main async scheduling loop with a cap on concurrent _do_task_async executions."""
-        cnt = 0
         raw_limit = self._host.config.get("async_task_concurrency", 1)
         try:
             concurrency_limit = int(raw_limit or 1)
@@ -986,12 +985,6 @@ class TaskControl:
 
         try:
             while not self._exit:
-                # Periodic proxy_store flush only — each task saves itself at
-                # its lifecycle boundaries, so there is no bulk task save here.
-                if cnt == 50:
-                    self._host._save_session(proxy_store=True)
-                    cnt = 0
-
                 while not self._exit and len(running) < concurrency_limit:
                     try:
                         task_guid = self._host.tasks.get(False)
@@ -1029,15 +1022,13 @@ class TaskControl:
                     self.logger.info(
                         i18n.TASK_START.format(guid=task_guid, gid=task.gid)
                     )
-                    self._host._save_session(task=True, proxy_store=True, guid=task_guid)
-                    cnt = 0
+                    self._host._save_session(task=True, guid=task_guid)
 
                     fut = asyncio.create_task(self._run_task_entry_async(task_guid))
                     running[fut] = task_guid
 
                 if not running:
                     await asyncio.sleep(1)
-                    cnt += 1
                     continue
 
                 done, _ = await asyncio.wait(
@@ -1063,7 +1054,6 @@ class TaskControl:
                     if done_guid:
                         self._host._dehydrate_task(done_guid)
 
-                cnt += 1
         finally:
             if running:
                 for fut in running.keys():

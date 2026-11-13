@@ -130,7 +130,7 @@ class xeHentai(HostInterface):
         self.cfg = self.config
         self.proxy = None
         self.logger.debug("config: %s", dict(self.config))
-        self._rebuild_proxy_pool(self.config["proxy"])
+        self._configure_proxy(self.config["proxy"])
         self.cookies = {"nw": "1"}
         self.headers = {
             "User-Agent": util.make_ua(),
@@ -223,54 +223,28 @@ class xeHentai(HostInterface):
     def _exit(self, value):
         self._task_control._exit = value
 
-    def _load_proxy_store(self):
+    def _configure_proxy(self, configured_proxy):
+        """Build the single runtime proxy from config.
+
+        ``configured_proxy`` is the flat ``proxy`` config value: a URL string,
+        or an empty value when no proxy is used. A legacy one-element list is
+        accepted for callers that still pass the old flat dict shape, but more
+        than one address is rejected because the system no longer has a pool.
+        """
         try:
-            return (
-                session_store.load_proxy_store()
-                if session_store.has_proxy_file()
-                else {}
-            )
+            if isinstance(configured_proxy, (list, tuple)):
+                if len(configured_proxy) > 1:
+                    raise ValueError(
+                        "only one proxy can be configured; "
+                        "set proxy.server to a single URL"
+                    )
+                configured_proxy = configured_proxy[0] if configured_proxy else ""
+
+            addr = str(configured_proxy or "").strip()
+            self.proxy = proxy.Proxy(self.logger, addr) if addr else None
         except Exception:
-            self.logger.warning(i18n.SESSION_LOAD_EXCEPTION % traceback.format_exc())
-            return {}
-
-    def _save_proxy_store(self, proxy_store):
-        try:
-            session_store.save_proxy_store(proxy_store)
-        except Exception:
-            self.logger.warning(i18n.SESSION_WRITE_EXCEPTION % traceback.format_exc())
-
-    def _merge_proxy_store(self):
-        stored = self._load_proxy_store()
-        runtime = self.proxy.export_store() if self.proxy else {}
-        merged = dict(stored)
-        merged.update(runtime)
-        return merged
-
-    def _rebuild_proxy_pool(self, configured_proxies):
-        store = self._merge_proxy_store()
-        active = []
-        for addr in configured_proxies:
-            if addr not in active:
-                active.append(addr)
-
-        for addr in active:
-            store.setdefault(addr, {})
-
-        if not active:
             self.proxy = None
-            self._save_proxy_store(store)
-            return
-
-        rebuilt_pool = proxy.ProxyPool(self.logger)
-        for addr in active:
-            try:
-                rebuilt_pool.add_proxy(addr, state=store.get(addr, {}))
-            except Exception:
-                self.logger.warning(traceback.format_exc())
-
-        self.proxy = rebuilt_pool
-        self._save_proxy_store(store)
+            self.logger.warning(traceback.format_exc())
 
     def update_config(self, **cfg_dict):
         self.logger.debug("config update: %s", cfg_dict)
@@ -279,10 +253,10 @@ class xeHentai(HostInterface):
         self.logger.set_file_level(self.config["log_level_file"])
         self.logger.debug("config: %s", dict(self.config))
         if "proxy" in cfg_dict:
-            self._rebuild_proxy_pool(self.config["proxy"])
+            self._configure_proxy(self.config["proxy"])
             self.logger.debug(
-                i18n.PROXY_CANDIDATE_CNT
-                % (0 if not self.proxy else len(self.proxy.proxies))
+                i18n.PROXY_CONFIGURED
+                % (self.proxy.addr if self.proxy else "none")
             )
         if self.config["dir"] and not os.path.exists(self.config["dir"]):
             try:
@@ -493,7 +467,6 @@ class xeHentai(HostInterface):
         self,
         *,
         task=False,
-        proxy_store=False,
         cookies=False,
         guid: Optional[str] = None,
     ):
@@ -517,15 +490,6 @@ class xeHentai(HostInterface):
         if cookies:
             try:
                 session_store.save_cookies(self.cookies)
-            except Exception as ex:
-                errors.append(str(ex))
-                self.logger.warning(
-                    i18n.SESSION_WRITE_EXCEPTION % traceback.format_exc()
-                )
-
-        if proxy_store and self.proxy:
-            try:
-                self._save_proxy_store(self._merge_proxy_store())
             except Exception as ex:
                 errors.append(str(ex))
                 self.logger.warning(

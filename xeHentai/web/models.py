@@ -99,7 +99,7 @@ class ConfigResponse(BaseModel):
     dir: str = "."
     download_ori: bool = False
     jpn_title: bool = True
-    proxy: List[str] = Field(default_factory=list)
+    proxy: str = ""
     proxy_image: bool = True
     proxy_image_only: bool = False
     scan_thread_cnt: int = 1
@@ -122,7 +122,7 @@ class ConfigUpdateRequest(BaseModel):
     dir: Optional[str] = None
     download_ori: Optional[bool] = None
     jpn_title: Optional[bool] = None
-    proxy: Optional[List[str]] = None
+    proxy: Optional[str] = None
     proxy_image: Optional[bool] = None
     proxy_image_only: Optional[bool] = None
     scan_thread_cnt: Optional[int] = None
@@ -136,7 +136,6 @@ class ConfigUpdateRequest(BaseModel):
     log_level_console: Optional[str] = None
     log_level_file: Optional[str] = None
     delete_task_files: Optional[bool] = None
-    proxy_heal_after: Optional[int] = None
     subscription_enabled: Optional[bool] = None
     subscription_check_interval: Optional[float] = Field(None, ge=0.1)
     subscription_check_pacing: Optional[float] = Field(None, ge=0)
@@ -175,7 +174,7 @@ class InfoResponse(BaseModel):
     queue_waiting: int = 0
     queue_processing: int = 0
     proxy_enabled: bool = False
-    proxy_count: int = 0
+    proxy_server: str = ""
     has_login: bool = False
 
 

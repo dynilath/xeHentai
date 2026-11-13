@@ -46,7 +46,7 @@ python xeH.py
 | `download.download_ori` | 下载原图（需登录 ExHentai） | `false` |
 | `download.jpn_title` | 优先使用日文标题 | `true` |
 | `download.delete_task_files` | 删除任务时同时删除文件 | `false` |
-| `proxy.servers` | 代理服务器列表 | `[]` |
+| `proxy.server` | 单个代理服务器地址（留空则直连） | `""` |
 | `proxy.image` | 代理也用于图片下载 | `true` |
 | `proxy.image_only` | 仅代理图片，不代理页面 | `false` |
 | `performance.scan_thread_cnt` | 扫描页面线程数 | `1` |
@@ -59,16 +59,16 @@ python xeH.py
 
 ### 代理
 
-配置 HTTP 代理：
+系统不再使用代理池，只能配置一个代理：
 
 ```yaml
 proxy:
-  servers:
-    - "http://127.0.0.1:7890"
+  server: "http://127.0.0.1:7890"
 ```
 
-默认代理同时用于页面和图片。设置 `proxy.image_only` 为 `true` 可仅代理图片下载，
-设置 `proxy.image` 为 `false` 可仅代理页面。
+`proxy.server` 留空表示直连。默认代理同时用于页面和图片。设置
+`proxy.image_only` 为 `true` 可仅代理图片下载，设置 `proxy.image` 为
+`false` 可仅代理页面。
 
 ### API
 

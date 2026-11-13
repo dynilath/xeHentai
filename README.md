@@ -50,7 +50,7 @@ changed from the Web UI's Config page.
 | `download.download_ori` | Download original images (requires login) | `false` |
 | `download.jpn_title` | Prefer Japanese title | `true` |
 | `download.delete_task_files` | Delete files when deleting a task | `false` |
-| `proxy.servers` | Proxy server list | `[]` |
+| `proxy.server` | Single proxy server URL (empty to disable) | `""` |
 | `proxy.image` | Use proxy for image downloads too | `true` |
 | `proxy.image_only` | Only proxy images, not pages | `false` |
 | `performance.scan_thread_cnt` | Page-scan thread count | `1` |
@@ -64,19 +64,19 @@ changed from the Web UI's Config page.
 
 See `config.yml` for the full list.
 
-### Proxies
+### Proxy
 
-To route traffic through an HTTP proxy:
+To route traffic through a proxy, configure exactly one server URL:
 
 ```yaml
 proxy:
-  servers:
-    - "http://127.0.0.1:7890"
+  server: "http://127.0.0.1:7890"
 ```
 
-By default proxies are used for both pages and images. Set `proxy.image_only`
-to `true` to proxy only image downloads, or `proxy.image` to `false` to proxy
-only pages.
+The system no longer uses a proxy pool and only one proxy can be configured.
+Leave `proxy.server` empty to connect directly. By default the proxy is used
+for both pages and images. Set `proxy.image_only` to `true` to proxy only
+image downloads, or `proxy.image` to `false` to proxy only pages.
 
 ## API
 

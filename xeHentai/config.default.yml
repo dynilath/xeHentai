@@ -14,10 +14,9 @@ download:
 
 # --- {%proxy_section%} ---
 proxy:
-  servers: []                # {%proxy_servers%}
+  server: ""                 # {%proxy_server%}
   image: true                # {%proxy_image%}
   image_only: false          # {%proxy_image_only%}
-  heal_after: 16            # {%proxy_heal_after%}
 
 # --- {%performance_section%} ---
 performance:

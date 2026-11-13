@@ -7,9 +7,9 @@ existing code that accesses config as a flat dict (e.g. ``config["dir"]``).
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -34,12 +34,60 @@ class DownloadConfig(BaseModel):
 
 
 class ProxyConfig(BaseModel):
-    """Proxy / network settings."""
+    """Proxy / network settings.
 
-    servers: List[str] = Field(default_factory=list, description="Proxy server URLs (socks5/http/glype)")
+    Exactly one proxy may be configured. An empty string disables the proxy.
+    """
+
+    server: str = Field(
+        default="",
+        description="Single proxy server URL (socks5/http), empty to disable",
+    )
     image: bool = Field(default=True, description="Use proxy for image downloads too")
     image_only: bool = Field(default=False, description="Only proxy image downloads, not pages")
-    heal_after: int = Field(default=16, ge=0, description="Consecutive successes to fully recover a proxy")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate_legacy_servers(cls, data):
+        """Accept the old ``servers: [...]`` spelling from existing configs.
+
+        The pool has been removed, so only the first (and only) entry is
+        meaningful. Configs that still list multiple proxies are rejected so
+        the running system can never silently rotate between them.
+        """
+        if not isinstance(data, dict) or "servers" not in data:
+            return data
+
+        data = dict(data)
+        legacy = data.pop("servers")
+
+        # An explicitly configured singular value always wins.
+        if data.get("server"):
+            return data
+
+        if legacy is None:
+            legacy = ""
+        if isinstance(legacy, str):
+            data["server"] = legacy
+        elif isinstance(legacy, (list, tuple)):
+            if len(legacy) > 1:
+                raise ValueError(
+                    "only one proxy can be configured; "
+                    "set proxy.server to a single URL"
+                )
+            data["server"] = legacy[0] if legacy else ""
+        else:
+            raise ValueError("proxy.servers must be a string or a list")
+        return data
+
+    @field_validator("server", mode="before")
+    @classmethod
+    def _normalize_server(cls, value):
+        if value is None:
+            return ""
+        if not isinstance(value, str):
+            raise ValueError("proxy.server must be a string")
+        return value.strip()
 
 
 class PerformanceConfig(BaseModel):
@@ -99,10 +147,9 @@ class XeHentaiConfig(BaseModel):
         "download.jpn_title": "jpn_title",
         "download.delete_task_files": "delete_task_files",
         # proxy
-        "proxy.servers": "proxy",
+        "proxy.server": "proxy",
         "proxy.image": "proxy_image",
         "proxy.image_only": "proxy_image_only",
-        "proxy.heal_after": "proxy_heal_after",
         # performance
         "performance.scan_thread_cnt": "scan_thread_cnt",
         "performance.download_thread_cnt": "download_thread_cnt",

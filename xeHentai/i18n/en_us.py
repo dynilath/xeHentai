@@ -36,7 +36,7 @@ err_msg = {
 
 ERR_NOMSG = "undefined error message with code %d"
 
-PROXY_CANDIDATE_CNT = "proxy pool has %d candidates"
+PROXY_CONFIGURED = "using proxy: %s"
 
 TASK_PUT_INTO_WAIT = "task #%s already exists, put into waiting state"
 TASK_ERROR = "task %s error: %s"
@@ -76,7 +76,7 @@ THREAD_SWEEP_OUT = "thread-%s is dead, deref it"
 
 QUEUE = "queue"
 
-PROXY_DISABLE_BANNED = "disable a banned proxy, expire in about %ss"
+PROXY_COOLING_DOWN = "proxy banned, cooling down for about %ss"
 
 # forked i18n items
 DF_FULLY_MATCHED = "[guid={guid}] task found fully-matched zip (same gid/hash) at {path}"
@@ -122,10 +122,9 @@ config_tags = {
     "jpn_title": "Prefer Japanese title",
     "delete_task_files": "Delete files when deleting a task",
     "proxy_section": "Proxy",
-    "proxy_servers": 'Proxy server list, e.g. ["http://127.0.0.1:7890"]',
+    "proxy_server": 'Single proxy URL, e.g. "http://127.0.0.1:7890" (empty to disable)',
     "proxy_image": "Use proxy for image downloads",
     "proxy_image_only": "Only proxy image downloads, not pages",
-    "proxy_heal_after": "Consecutive successes to fully recover a proxy",
     "performance_section": "Performance / Concurrency",
     "scan_thread_cnt": "Page-scan thread count",
     "download_thread_cnt": "Image-download thread count",
