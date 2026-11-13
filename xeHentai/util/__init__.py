@@ -66,6 +66,44 @@ def parse_human_time(s):
         rt += 60
     return rt
 
+# Default pause when the ban page does not expose a usable expiry time.
+IP_BAN_FALLBACK_SECONDS = 24 * 60 * 60
+
+
+def ban_detail_from_text(text):
+    """Extract the free-form expiry part of an E-Hentai IP-ban page."""
+    if not text:
+        return None
+    match = re.search(r'The ban expires in (.+?)(?:<|$)', text, re.S)
+    return match.group(1).strip() if match else None
+
+
+def parse_ban_seconds(reason, default=IP_BAN_FALLBACK_SECONDS):
+    """Convert an IP-ban expiry description into seconds.
+
+    The site usually says something like "1 hour and 30 minutes". If no
+    complete time unit can be found, fall back to 24 hours as required for
+    bans that do not disclose an expiry.
+    """
+    if not reason:
+        return default
+
+    total = 0
+    matched = False
+    for pattern, multiplier in (
+        (r'(\d+)\s*days?', 86400),
+        (r'(\d+)\s*hours?', 3600),
+        (r'(\d+)\s*minutes?', 60),
+        (r'(\d+)\s*seconds?', 1),
+    ):
+        match = re.search(pattern, reason, re.I)
+        if not match:
+            continue
+        total += int(match.group(1)) * multiplier
+        matched = True
+
+    return total if matched and total > 0 else default
+
 def htmlunescape(s:str) -> str:
     return html.unescape(s)
 

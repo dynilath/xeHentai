@@ -4,6 +4,7 @@ import requests
 from . import util
 from .const import DEFAULT_MAX_REDIRECTS, QUOTA_509_GIF_FRAGMENT
 from .exceptions import (
+    IPBannedException,
     LoginRequiredException,
     RequestInvalidURLException,
     RequestRetryExhaustedException,
@@ -180,16 +181,18 @@ class HttpRequest(object):
             ):
                 raise LoginRequiredException(url=current_url)
 
+            if content_length < 1024 and re.search(
+                r"IP address has been temporarily banned", r.text
+            ):
+                detail = util.ban_detail_from_text(r.text)
+                retry_after = util.parse_ban_seconds(detail)
+                if proxy is not None:
+                    logger.info(i18n.PROXY_COOLING_DOWN % retry_after)
+                    proxy.cooldown(seconds=retry_after)
+                raise IPBannedException(current_url, detail)
+
             if proxy is not None:
-                if content_length < 1024 and re.search(
-                    r"Your IP address has been temporarily banned", r.text
-                ):
-                    _t = util.parse_human_time(r.text)
-                    logger.info(i18n.PROXY_COOLING_DOWN % _t)
-                    proxy.cooldown(seconds=_t)
-                    retry_count += 1
-                    continue
-                elif content_length < 1024 and _is_509gif(r.text):
+                if content_length < 1024 and _is_509gif(r.text):
                     proxy.cooldown(seconds=3600)
                     retry_count += 1
                     continue

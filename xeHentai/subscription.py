@@ -33,10 +33,6 @@ from .exceptions import (
 from .i18n import i18n
 from .request_wrapper import HttpRequest
 
-# How long the remaining due checks are deferred when a round is aborted
-# because the IP got banned mid-round.
-SUB_BAN_DEFER_S = 3600
-
 # Task config keys inherited from the old version's task when adding the
 # new-version download task (mirrors xeHentai._TASK_CONFIG_KEYS).
 _INHERITED_TASK_CONFIG_KEYS = ("download_ori", "delete_task_files", "jpn_title")
@@ -80,6 +76,16 @@ class SubscriptionManager:
         """Break the sleep so a newly-due check runs immediately."""
         self._wake.set()
 
+    def _pause_for_ip_ban(self, ex: IPBannedException) -> int:
+        """Defer subscriptions and pause downloads for the reported ban time."""
+        defer_s = int(max(1.0, getattr(ex, "retry_after", 0.0) or 0.0))
+        self.logger.warning(i18n.SUB_ROUND_ABORT_BANNED.format(defer=defer_s))
+        session_store.defer_due_subscriptions(int(time.time()), defer_s)
+        task_control = getattr(self._host, "_task_control", None)
+        if task_control is not None:
+            task_control.note_ip_ban(defer_s)
+        return defer_s
+
     def check_now_sync(self, sub_id: int) -> Optional[str]:
         """Run a check for one subscription immediately and block until it
         finishes, so the caller sees up-to-date status/error fields right
@@ -90,13 +96,8 @@ class SubscriptionManager:
         with self._round_lock:
             try:
                 return self.check_one(sub)
-            except IPBannedException:
-                self.logger.warning(
-                    i18n.SUB_ROUND_ABORT_BANNED.format(defer=SUB_BAN_DEFER_S)
-                )
-                session_store.defer_due_subscriptions(
-                    int(time.time()), SUB_BAN_DEFER_S
-                )
+            except IPBannedException as ex:
+                self._pause_for_ip_ban(ex)
                 return self._record_error(
                     int(sub["id"]), str(sub.get("gid", "")), "error", "IP banned"
                 )
@@ -155,13 +156,8 @@ class SubscriptionManager:
                 self._wake.clear()
             try:
                 self.check_one(sub)
-            except IPBannedException:
-                self.logger.warning(
-                    i18n.SUB_ROUND_ABORT_BANNED.format(defer=SUB_BAN_DEFER_S)
-                )
-                session_store.defer_due_subscriptions(
-                    int(time.time()), SUB_BAN_DEFER_S
-                )
+            except IPBannedException as ex:
+                self._pause_for_ip_ban(ex)
                 break
 
     # ── single subscription check ───────────────────────────────────────

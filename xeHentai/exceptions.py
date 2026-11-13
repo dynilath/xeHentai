@@ -4,6 +4,8 @@
 import traceback
 from typing import Never, Optional
 
+from .util import parse_ban_seconds
+
 from .const import (
     TASK_STATE_FAILED,
     TASK_STATE_ERR_CONNECTION_ERROR,
@@ -25,6 +27,7 @@ from .stage_flow import (
     TaskFailed,
     TaskAbort,
     TaskFinished,
+    TaskPause,
     StageRetry,
     StageSkip,
     ScanDownloadRetry,
@@ -95,11 +98,14 @@ class VisibleOnlyInExhentaiException(CrawlerException):
 
 class IPBannedException(CrawlerException):
     """Raised when the server reports the client's IP address has been temporarily banned.
-    The single configured proxy is put on cooldown; retry after it expires.
+
+    The configured proxy (if any) is put on cooldown and all task dispatching
+    pauses until ``retry_after`` (the ban expiry, or 24 hours when unavailable).
     """
 
     def __init__(self, url, reason=None):
         CrawlerException.__init__(self, TASK_STATE_ERR_IP_BANNED, url, reason)
+        self.retry_after = parse_ban_seconds(reason)
 
 
 class MetaDataParseException(ParseException):
@@ -241,6 +247,13 @@ def raise_for_stage_exception(
     """
 
     reason = ex.reason if isinstance(ex, CrawlerException) and ex.reason else traceback.format_exc()
+
+    if isinstance(ex, IPBannedException):
+        raise TaskPause(
+            reason,
+            retry_after=getattr(ex, "retry_after", 0.0),
+            result=result,
+        ) from ex
 
     if isinstance(ex, QuotaExceededException):
         raise StageRetry(reason, delay=60, result=result)

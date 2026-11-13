@@ -33,6 +33,22 @@ class TaskReschedule(TaskControlFlowWithDelay):
     """Trigger task-level reschedule handled by task entry loop."""
 
 
+class TaskPause(TaskControlFlowWithDelay):
+    """Pause dispatching until a global cooldown expires (e.g. an IP ban).
+
+    Unlike ``TaskReschedule`` this does not keep a worker slot while waiting;
+    the task is re-queued and the scheduler gate holds all new dispatches.
+    """
+
+    def __init__(self, reason: Optional[str] = None, *, retry_after: float = 0.0, result=None):
+        try:
+            retry_after = max(0.0, float(retry_after))
+        except (TypeError, ValueError):
+            retry_after = 0.0
+        super().__init__(reason, delay=retry_after, result=result)
+        self.retry_after = retry_after
+
+
 class StageRetry(TaskControlFlowWithDelay):
     """Trigger stage-level retry handled by stage_retry_scope."""
 

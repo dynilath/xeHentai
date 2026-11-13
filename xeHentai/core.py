@@ -11,6 +11,7 @@ import traceback
 from typing import List, Optional
 
 from .request_wrapper import HttpRequest
+from .exceptions import IPBannedException
 from .task import Task
 from . import reuse_index
 from . import session_store
@@ -254,6 +255,8 @@ class xeHentai(HostInterface):
         self.logger.debug("config: %s", dict(self.config))
         if "proxy" in cfg_dict:
             self._configure_proxy(self.config["proxy"])
+            # A new proxy means a new exit IP; don't keep the old IP's ban gate.
+            self._task_control.clear_ip_ban()
             self.logger.debug(
                 i18n.PROXY_CONFIGURED
                 % (self.proxy.addr if self.proxy else "none")
@@ -433,6 +436,8 @@ class xeHentai(HostInterface):
             )
             meta = filters.flt_metadata(r)
         except Exception as ex:
+            if isinstance(ex, IPBannedException):
+                self._task_control.note_ip_ban(ex.retry_after)
             if cold:
                 self._dehydrate_task(guid)
             return ERR_TASK_REFETCH_FAILED, str(ex)

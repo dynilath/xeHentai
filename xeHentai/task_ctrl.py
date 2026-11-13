@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Tuple
 
 
 from .scheduler import Scheduler
-from . import filters, reuse_index
+from . import filters, reuse_index, util
 from .const import (
     TASK_STATE_ERR_GALLERY_NOT_FOUND,
     TASK_STATE_ERR_GALLERY_REMOVED,
@@ -38,7 +38,11 @@ from .host_interface import HostInterface
 from .i18n import i18n
 from .task import DumplicatedFileInfo, Task
 from .request_wrapper import HttpRequest, HttpRequestResult
-from .exceptions import ImageFileNotFoundException, raise_for_stage_exception
+from .exceptions import (
+    IPBannedException,
+    ImageFileNotFoundException,
+    raise_for_stage_exception,
+)
 from .stage_flow import (
     GetMetaResult,
     ScanPageResult,
@@ -49,6 +53,7 @@ from .stage_flow import (
 from .stage_flow import (
     TaskControlFlow,
     TaskReschedule,
+    TaskPause,
     StageRetry,
     TaskFailed,
     TaskFinished,
@@ -83,6 +88,10 @@ class TaskControl:
         self._host = host
         self._all_threads = [[] for i in range(20)]
         self._exit = 0
+        # Wall-clock time until which no new task may be dispatched because
+        # the site reported an IP ban. Kept in memory; a restart simply
+        # re-detects the ban on the next request.
+        self._ip_ban_until = 0.0
         self._runtime_top_status: Dict[str, int] = {}
         self._waiting_set: set[str] = set()
         self._running_set: set[str] = set()
@@ -306,10 +315,14 @@ class TaskControl:
                         f"[guid={task_guid}] crawled reuse archive {os.path.basename(candidate.archive_path)}"
                     )
                 except Exception as ex:
+                    if isinstance(ex, IPBannedException):
+                        raise_for_stage_exception("scan_page", ex)
                     self.logger.warning(
                         f"[guid={task_guid}] failed to crawl reuse archive {os.path.basename(candidate.archive_path)}: {ex}"
                     )
         except Exception as ex:
+            if isinstance(ex, IPBannedException):
+                raise_for_stage_exception("scan_page", ex)
             self.logger.warning(f"[guid={task_guid}] try_reuse stage failed: {ex}")
 
     def _handle_task_new_version(self, task: Task) -> None:
@@ -682,7 +695,7 @@ class TaskControl:
                 fut.cancel()
             await asyncio.gather(*running, return_exceptions=True)
             raise
-        except Exception:
+        except (Exception, TaskControlFlow):
             for fut in running:
                 fut.cancel()
             await asyncio.gather(*running, return_exceptions=True)
@@ -707,6 +720,42 @@ class TaskControl:
 
     def _task_should_abort(self, task: Task) -> bool:
         return self._exit >= XEH_STATE_FULL_EXIT or task.state == TASK_STATE_PAUSED
+
+    def note_ip_ban(self, seconds: float) -> float:
+        """Pause all task dispatching for *seconds* and return the remaining wait.
+
+        Multiple tasks can notice the same ban; only extend the gate, never
+        shorten it. The task that reported the ban is re-queued by its entry
+        loop and will resume after the gate expires.
+        """
+        try:
+            seconds = float(seconds)
+        except (TypeError, ValueError):
+            seconds = util.IP_BAN_FALLBACK_SECONDS
+        if seconds <= 0:
+            seconds = util.IP_BAN_FALLBACK_SECONDS
+
+        until = time.time() + seconds
+        proxy = getattr(self._host, "proxy", None)
+        if proxy is not None:
+            proxy.cooldown(seconds=seconds)
+        if until > self._ip_ban_until:
+            self._ip_ban_until = until
+            self.logger.warning(
+                i18n.IP_BAN_PAUSE.format(
+                    until=time.strftime(
+                        "%Y-%m-%d %H:%M:%S", time.localtime(until)
+                    )
+                )
+            )
+        return self.ip_ban_remaining()
+
+    def ip_ban_remaining(self) -> float:
+        return max(0.0, self._ip_ban_until - time.time())
+
+    def clear_ip_ban(self) -> None:
+        """Drop the ban gate (used when the proxy/IP is explicitly changed)."""
+        self._ip_ban_until = 0.0
 
     async def _do_task_async(self, task_guid: str):
         """Execute a task using async/await for stages instead of manual state machine."""
@@ -855,6 +904,21 @@ class TaskControl:
 
         return
 
+    def _park_task_for_ip_ban(self, task_guid: str, retry_after: float) -> None:
+        """Stop a task because of an IP ban and leave it queued for later."""
+        task = self._host._active_tasks.get(task_guid)
+        if not task:
+            return
+        self.note_ip_ban(retry_after)
+        if self._task_should_abort(task):
+            if task.state == TASK_STATE_PAUSED:
+                self.mark_task_processed(task_guid)
+            else:
+                self.clear_task_top_status(task_guid)
+        else:
+            # Keep the phase state so the task resumes where it stopped.
+            self.enqueue_waiting_task(task_guid)
+
     async def _run_task_entry_async(self, task_guid: str):
         """Run one async task entry and keep failure/cleanup handling in one place."""
 
@@ -866,6 +930,15 @@ class TaskControl:
             while True:
                 try:
                     await self._do_task_async(task_guid)
+                    return
+                except TaskPause as ex:
+                    # IP ban: park this task without holding a worker slot.
+                    # The scheduler gate blocks every other task until the
+                    # reported ban expiry (or the 24h fallback).
+                    self._park_task_for_ip_ban(task_guid, ex.retry_after)
+                    return
+                except IPBannedException as ex:
+                    self._park_task_for_ip_ban(task_guid, ex.retry_after)
                     return
                 except TaskReschedule as ex:
                     task = self._host._active_tasks.get(task_guid)
@@ -964,6 +1037,8 @@ class TaskControl:
                     self._host._save_session(task=True, guid=task_guid)
         except asyncio.CancelledError:
             raise
+        except IPBannedException as ex:
+            self._park_task_for_ip_ban(task_guid, ex.retry_after)
         except Exception:
             self.logger.error(i18n.TASK_ERROR % (task_guid, traceback.format_exc()))
             task = self._host._active_tasks.get(task_guid)
@@ -986,6 +1061,8 @@ class TaskControl:
         try:
             while not self._exit:
                 while not self._exit and len(running) < concurrency_limit:
+                    if self.ip_ban_remaining() > 0:
+                        break
                     try:
                         task_guid = self._host.tasks.get(False)
                     except Empty:
@@ -1028,7 +1105,8 @@ class TaskControl:
                     running[fut] = task_guid
 
                 if not running:
-                    await asyncio.sleep(1)
+                    wait_for = self.ip_ban_remaining()
+                    await asyncio.sleep(min(wait_for, 5.0) if wait_for > 0 else 1.0)
                     continue
 
                 done, _ = await asyncio.wait(

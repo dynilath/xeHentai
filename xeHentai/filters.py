@@ -62,8 +62,9 @@ def flt_metadata(r: HttpRequestResult) -> Dict[str, Any]:
     if re.match("This gallery is pining for the fjords", r.response.text):
         raise VisibleOnlyInExhentaiException(r.final_url)
     elif re.match("This IP address has been temporarily banned", r.response.text):
-        detail = re.findall("The ban expires in (.+)", r.response.text)[0]
-        raise IPBannedException(r.final_url, detail)
+        raise IPBannedException(
+            r.final_url, util.ban_detail_from_text(r.response.text)
+        )
 
     meta = {}
 
@@ -123,8 +124,9 @@ def flt_metadata(r: HttpRequestResult) -> Dict[str, Any]:
 
 def flt_pageurl(r: HttpRequestResult) -> List[Tuple[str, str, str]]:
     if re.match("This IP address has been temporarily banned", r.response.text):
-        detail = re.findall("The ban expires in (.+)", r.response.text)[0]
-        raise IPBannedException(r.final_url, detail)
+        raise IPBannedException(
+            r.final_url, util.ban_detail_from_text(r.response.text)
+        )
     # input gallery response
     # result[0]: page url;
     # result[1]: page id;
