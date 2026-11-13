@@ -76,6 +76,13 @@ _TASKS_CACHE: Dict[str, Dict[str, Any]] = {}
 _schema_lock = threading.Lock()
 _schema_ensured = False
 
+# Reused connections, one per (thread, db_path). Opening a connection runs
+# PRAGMA journal_mode=WAL, which costs tens to hundreds of milliseconds on a
+# network-backed DB and dominated the per-request cost of the image endpoint.
+# SQLite connections are not safe to share across threads, so each thread
+# keeps its own.
+_conn_local = threading.local()
+
 
 def _ensure_schema_once(db_path: str = TASKS_DB_FILE) -> None:
     """Run schema migration once per process lifetime (thread-safe)."""
@@ -89,13 +96,103 @@ def _ensure_schema_once(db_path: str = TASKS_DB_FILE) -> None:
         _schema_ensured = True
 
 
-def _connect(db_path: str = TASKS_DB_FILE) -> sqlite3.Connection:
+def _new_connection(db_path: str = TASKS_DB_FILE) -> sqlite3.Connection:
     conn = sqlite3.connect(db_path, timeout=10)
     conn.row_factory = sqlite3.Row
     conn.execute('PRAGMA journal_mode=WAL')
     conn.execute('PRAGMA synchronous=NORMAL')
     conn.execute('PRAGMA busy_timeout=5000')
     return conn
+
+
+class _PooledConnection:
+    """Proxy that keeps the underlying connection alive across close() calls.
+
+    Every caller in this module follows the pattern::
+
+        conn = _connect(db_path)
+        try:
+            ...
+        finally:
+            conn.close()
+
+    Reopening per call dominates the cost on a network-backed database, so
+    close() here discards any uncommitted work and returns the connection to
+    this thread's pool instead of tearing it down. That keeps all existing
+    call sites correct without changing them.
+
+    Do not hold one of these across an await point, and do not use it from a
+    different thread than the one it came from.
+    """
+
+    __slots__ = ('_conn', '_db_path', '_pool')
+
+    def __init__(self, conn: sqlite3.Connection, db_path: str, pool: Dict[str, sqlite3.Connection]):
+        self._conn = conn
+        self._db_path = db_path
+        self._pool = pool
+
+    def close(self) -> None:
+        # Closing a raw sqlite3 connection discards uncommitted changes, so
+        # roll back to match that. Callers that must persist use `with conn:`
+        # or call commit() explicitly; neither is affected.
+        try:
+            self._conn.rollback()
+        except sqlite3.Error:
+            pass
+        self._pool[self._db_path] = self._conn
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+    def __setattr__(self, name, value):
+        if name in _PooledConnection.__slots__:
+            object.__setattr__(self, name, value)
+        else:
+            setattr(self._conn, name, value)
+
+    def __enter__(self):
+        self._conn.__enter__()
+        return self
+
+    def __exit__(self, *exc_info):
+        return self._conn.__exit__(*exc_info)
+
+
+def _connect(db_path: str = TASKS_DB_FILE) -> sqlite3.Connection:
+    """Return a pooled connection to db_path, opening one on first use.
+
+    The returned proxy's close() returns it to the pool rather than closing
+    it, so the usual try/finally idiom stays cheap. Do not hold one of these
+    across an await point.
+    """
+    pool = getattr(_conn_local, 'pool', None)
+    if pool is None:
+        pool = {}
+        _conn_local.pool = pool
+    raw = pool.pop(db_path, None)
+    if raw is None:
+        raw = _new_connection(db_path)
+    return _PooledConnection(raw, db_path, pool)
+
+
+def close_thread_connection(db_path: Optional[str] = None) -> None:
+    """Close this thread's pooled connection(s).
+
+    Pooled connections normally live as long as their thread; this exists for
+    tests and for retiring a worker.
+    """
+    pool = getattr(_conn_local, 'pool', None)
+    if not pool:
+        return
+    paths = list(pool) if db_path is None else [db_path]
+    for path in paths:
+        raw = pool.pop(path, None)
+        if raw is not None:
+            try:
+                raw.close()
+            except sqlite3.Error:
+                pass
 
 
 def _ensure_schema(db_path: str = TASKS_DB_FILE) -> None:

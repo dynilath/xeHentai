@@ -1078,12 +1078,19 @@ class Task(object):
 
         Used for old tasks whose maps were cleared by a previous version of
         cleanup_download_info, or for tasks imported from external archives.
+
+        Returns True when the maps were rebuilt, False when no archive exists.
+
+        The hash must be SHA-1 truncated to 10 chars: that is the format every
+        other producer stores (``checkfile.file_hash``, and the first 10 chars
+        of the SHA-1 embedded in the site's image URLs), and the format
+        ``check_file`` compares against in the download-check path.
         """
-        import zipfile, hashlib
+        import zipfile
         task_dir = self.get_task_dir()
         zip_path = f"{task_dir}.zip"
         if not os.path.isfile(zip_path):
-            return
+            return False
         with zipfile.ZipFile(zip_path, "r") as zf:
             members = sorted(
                 [m for m in zf.namelist() if not m.endswith("/")],
@@ -1091,13 +1098,44 @@ class Task(object):
             )
             for i, name in enumerate(members, 1):
                 fid_str = str(i)
-                data = zf.read(name)
-                file_hash = hashlib.md5(data).hexdigest()[:10]
+                # Hash incrementally so a single large image never has to be
+                # materialized in memory (members can be tens of MB each).
+                with zf.open(name) as member:
+                    file_hash = buffer_hash(member)
                 self.fid_2_img_hash_map[fid_str] = file_hash
                 self.fid_2_file_name_map[fid_str] = name
         # Update total if meta is missing
         if self.meta and not self.meta.total:
             self.meta.total = len(members)
+        return True
+
+    def ensure_file_maps(self, persist: bool = True) -> bool:
+        """Make sure the fid→hash/name maps are populated, rebuilding if needed.
+
+        Tasks finished before the maps were persisted only carry empty dicts
+        in the DB, so they must be reconstructed from the archive. Rebuilding
+        reads and hashes the entire archive, so the result is written back to
+        the DB to keep that cost to once per task instead of once per request.
+
+        Returns True when the maps are usable afterwards.
+        """
+        if self.fid_2_img_hash_map and self.fid_2_file_name_map:
+            return True
+        if not self.rebuild_file_maps_from_zip():
+            return False
+        if persist:
+            from . import session_store
+
+            try:
+                session_store.save_task_from_active(self)
+            except Exception:
+                # Caching is best-effort; the rebuilt maps stay valid in memory.
+                self.logger.warning(
+                    "Failed to persist rebuilt file maps for guid %s:\n%s",
+                    self.guid,
+                    traceback.format_exc(),
+                )
+        return True
 
     def from_dict(self, j, core_config=None):
         for k in self.__dict__:

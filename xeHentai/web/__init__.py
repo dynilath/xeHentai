@@ -471,9 +471,8 @@ def create_app(xeH: HostProtocol) -> FastAPI:
         try:
             total = task.meta.total if task.meta else 0
             zfill = len(str(total)) if total > 0 else 1
-            # Use stored maps if available, otherwise rebuild from zip
             if not task.fid_2_img_hash_map or not task.fid_2_file_name_map:
-                task.rebuild_file_maps_from_zip()
+                task.ensure_file_maps()
             if not total:
                 total = len(task.fid_2_img_hash_map)
 
@@ -539,7 +538,7 @@ def create_app(xeH: HostProtocol) -> FastAPI:
             total = task.meta.total if task.meta else 0
             zfill = len(str(total)) if total > 0 else 1
             if not task.fid_2_img_hash_map or not task.fid_2_file_name_map:
-                task.rebuild_file_maps_from_zip()
+                task.ensure_file_maps()
 
             fragments = []
             for fid in range(max(1, fr), min(total, to) + 1):
@@ -577,7 +576,7 @@ def create_app(xeH: HostProtocol) -> FastAPI:
             zfill = len(str(total)) if total > 0 else 1
             # Rebuild maps from zip for old tasks
             if not task.fid_2_img_hash_map or not task.fid_2_file_name_map:
-                task.rebuild_file_maps_from_zip()
+                task.ensure_file_maps()
             # Build image list (may be large, preview handled in template)
             all_images = []
             for fid in range(1, total + 1):
@@ -688,7 +687,7 @@ def create_app(xeH: HostProtocol) -> FastAPI:
             total = task.meta.total if task.meta else 0
             zfill = len(str(total)) if total > 0 else 1
             if not task.fid_2_img_hash_map or not task.fid_2_file_name_map:
-                task.rebuild_file_maps_from_zip()
+                task.ensure_file_maps()
             all_images = []
             for fid in range(1, total + 1):
                 fid_str = str(fid).zfill(zfill)
