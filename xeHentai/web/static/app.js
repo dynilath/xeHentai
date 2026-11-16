@@ -43,6 +43,17 @@ function initWebSocket(token) {
     };
 }
 
+// The userscript bakes its API base URL into the script, so hand it the origin
+// the browser actually used. The server cannot know the public scheme/host when
+// it sits behind a reverse proxy.
+(function () {
+    var link = document.getElementById("userscript-link");
+    if (!link) return;
+    link.href =
+        "/userscript/xeh_batch.user.js?base=" +
+        encodeURIComponent(location.origin);
+})();
+
 // Toast notifications
 function showToast(message, type) {
     const container = document.getElementById("toast-container");
