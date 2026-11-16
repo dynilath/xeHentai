@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         xeHentai Batch Submit
 // @namespace    http://tampermonkey.net/
-// @version      1.3
+// @version      1.4
 // @description  Batch submit e-hentai/exhentai gallery URLs to the connected xeHentai server
 // @author       Da'Inihlus
 // @match        *://e-hentai.org/*
@@ -44,6 +44,8 @@
       saveFailed: "保存失败:",
       setCookie: "设置cookie",
       setCookieTooltip: "发送当前cookie信息到下载服务",
+      browseInXeh: "在xeHentai中浏览",
+      browseInXehTooltip: "在 xeHentai 中打开该任务的详情页",
     },
     en: {
       batchTooltip: "Submit all galleries in current search results to download service",
@@ -61,6 +63,8 @@
       saveFailed: "Save failed:",
       setCookie: "Set Cookie",
       setCookieTooltip: "Send current cookie to download service",
+      browseInXeh: "Browse in xeHentai",
+      browseInXehTooltip: "Open this task's detail page in xeHentai",
     },
   };
 
@@ -240,6 +244,24 @@
     return json;
   }
 
+  /** @type {(gid: string) => Promise<{guid: string, gid: string, url: string} | null>} */
+  async function findTaskByGid(gid) {
+    const response = await gmRequest({
+      method: "GET",
+      url: `${BASE_URL}/api/tasks?gid=${encodeURIComponent(gid)}&limit=1`,
+    });
+
+    let json;
+
+    try {
+      json = JSON.parse(response.responseText);
+    } catch (err) {
+      throw new Error(`Invalid JSON response for gid ${gid}`);
+    }
+
+    return Array.isArray(json.items) && json.items.length > 0 ? json.items[0] : null;
+  }
+
   async function sendCookie() {
     const cookieStr = document.cookie;
     const response = await gmRequest({
@@ -328,6 +350,7 @@
         const galleryUrl = getCurrentGalleryUrl();
         await submitTask(galleryUrl);
         console.log(`Task submitted: ${galleryUrl}`);
+        await mountBrowseButton();
       },
       tooltip: t.singleTooltip,
     },
@@ -601,6 +624,10 @@
     left: "20px",
     bottom: "20px",
     zIndex: "999999",
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "flex-start",
+    gap: "8px",
   });
 
   const button = document.createElement("button");
@@ -644,6 +671,58 @@
         }
     `;
   document.head.appendChild(style);
+
+  // ========= Browse in xeHentai =========
+
+  const BROWSE_BUTTON_ID = "xeh-browse-task";
+
+  function getCurrentGid() {
+    const match = currentUrl.pathname.match(/^\/g\/(\d+)\//);
+    return match ? match[1] : null;
+  }
+
+  async function mountBrowseButton() {
+    const existing = document.getElementById(BROWSE_BUTTON_ID);
+    if (existing) existing.remove();
+
+    const gid = getCurrentGid();
+    if (!gid) return;
+
+    let task;
+    try {
+      task = await findTaskByGid(gid);
+    } catch (err) {
+      console.warn("xeHentai task lookup failed", err);
+      return;
+    }
+
+    if (!task || !task.guid) return;
+
+    const browseBtn = document.createElement("a");
+    browseBtn.href = `${BASE_URL}/tasks/${encodeURIComponent(task.guid)}`;
+    browseBtn.target = "_blank";
+    browseBtn.rel = "noopener noreferrer";
+    browseBtn.textContent = t.browseInXeh;
+
+    Object.assign(browseBtn.style, {
+      border: "1px solid #1b5e20",
+      borderRadius: "8px",
+      padding: "6px 10px",
+      background: "#2e7d32",
+      color: "#fff",
+      fontSize: "13px",
+      textDecoration: "none",
+      whiteSpace: "nowrap",
+      boxShadow: "0 1px 3px rgba(0,0,0,0.25)",
+    });
+
+    const browseBtnWrapped = createHoverTooltipWrapper(browseBtn, t.browseInXehTooltip);
+    browseBtnWrapped.id = BROWSE_BUTTON_ID;
+    wrapper.insertBefore(browseBtnWrapped, wrapper.firstChild);
+  }
+
+  // Show the jump button only when the server already knows this gallery.
+  mountBrowseButton();
 
   // ========= Main =========
 
