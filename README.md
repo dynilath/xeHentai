@@ -78,6 +78,18 @@ Leave `proxy.server` empty to connect directly. By default the proxy is used
 for both pages and images. Set `proxy.image_only` to `true` to proxy only
 image downloads, or `proxy.image` to `false` to proxy only pages.
 
+## Web UI CSS
+
+The Web UI uses Tailwind CSS, precompiled to `xeHentai/web/static/tailwind.css`
+and served from this machine — no CDN and no Node.js toolchain is involved at
+runtime. After changing Tailwind classes in the templates, inline page scripts
+or view modules, regenerate the stylesheet with the Tailwind standalone CLI
+(downloaded once and cached under `.cache/`):
+
+```bash
+python scripts/build_tailwind.py
+```
+
 ## API
 
 The gateway serves REST API endpoints alongside the Web UI. See

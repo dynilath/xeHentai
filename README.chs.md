@@ -70,6 +70,17 @@ proxy:
 `proxy.image_only` 为 `true` 可仅代理图片下载，设置 `proxy.image` 为
 `false` 可仅代理页面。
 
+### Web UI 样式
+
+Web UI 使用 Tailwind CSS，构建产物 `xeHentai/web/static/tailwind.css` 已随仓库
+提供并由本地服务加载——运行时不依赖 CDN，也不需要 Node.js 工具链。修改模板、
+页面内联脚本或视图模块中的 Tailwind 类名后，用 Tailwind 独立版 CLI 重新生成
+（二进制会自动下载并缓存到 `.cache/`）：
+
+```bash
+python scripts/build_tailwind.py
+```
+
 ### API
 
 Gateway 同时提供 REST API，访问 `/api/docs` 查看 Swagger 文档。
