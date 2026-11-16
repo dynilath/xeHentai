@@ -1,11 +1,15 @@
 // ==UserScript==
 // @name         xeHentai Batch Submit
 // @namespace    http://tampermonkey.net/
-// @version      1.2
+// @version      1.3
 // @description  Batch submit e-hentai/exhentai gallery URLs to the connected xeHentai server
-// @include      http*://*e-hentai.org/*
 // @author       Da'Inihlus
-// @include      http*://exhentai.org/*
+// @match        *://e-hentai.org/*
+// @match        *://www.e-hentai.org/*
+// @exclude      *://forums.e-hentai.org/*
+// @match        *://exhentai.org/*
+// @match        *://www.exhentai.org/*
+// @exclude      *://forums.exhentai.org/*
 // @run-at       document-end
 // @grant        GM.xmlHttpRequest
 // @grant        GM.setValue
@@ -158,6 +162,23 @@
   // ========= URL Check =========
 
   const currentUrl = new URL(window.location.href);
+
+  // Only the gallery sites themselves. Sub-domains such as
+  // forums.e-hentai.org (login / forum pages) and upld.e-hentai.org must be
+  // left alone: they answer on "/" too, which would otherwise render the
+  // history panel and the batch button on unrelated pages.
+  // The metadata @match/@exclude above already skips them, but those can be
+  // edited or overridden by the user, so guard at runtime as well.
+  const SITE_HOSTS = [
+    "e-hentai.org",
+    "www.e-hentai.org",
+    "exhentai.org",
+    "www.exhentai.org",
+  ];
+
+  if (!SITE_HOSTS.includes(currentUrl.hostname.toLowerCase())) {
+    return;
+  }
 
   // ========= Helpers =========
 
