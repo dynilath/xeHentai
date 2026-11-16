@@ -24,7 +24,7 @@ from .exceptions import (
     QuotaExceededException,
     VisibleOnlyInExhentaiException,
 )
-from typing import Any, Callable, Concatenate, Dict, List, ParamSpec, Tuple, TypeVar
+from typing import Any, Callable, Concatenate, Dict, List, Optional, ParamSpec, Tuple, TypeVar
 
 SUC = 0
 FAIL = 1
@@ -50,6 +50,101 @@ def login_exhentai(r, suc, fail):
     else:
         suc({"ipb_member_id": cooid, "ipb_pass_hash": coopw})
         return SUC
+
+
+def _plain_gdd_text(value: str) -> str:
+    """Strip tags/entities from one gallery-details table cell."""
+    value = re.sub(r"<[^>]+>", " ", value or "")
+    value = util.htmlunescape(value).replace("\xa0", " ")
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def _parse_parent_cell(value: str) -> Optional[dict]:
+    """Parse the ``Parent:`` cell into ``{gid, url, sethash?}`` or None."""
+    text = _plain_gdd_text(value)
+    if not text or text.lower() == "none":
+        return None
+
+    parent = {"gid": text}
+    href = re.search(r'href="([^"]+)"', value or "", re.IGNORECASE)
+    if href:
+        url = util.htmlunescape(href.group(1))
+        parent["url"] = url
+        match = re.search(r"/g/(\d+)/([^/\"?#]+)", url)
+        if match:
+            parent["gid"] = match.group(1)
+            parent["sethash"] = match.group(2)
+
+    return parent if parent.get("gid") else None
+
+
+def _parse_gdd_fields(text: str) -> Dict[str, Any]:
+    """Parse the ``#gdd`` gallery info table into posted/language/parent."""
+    fields: Dict[str, Any] = {
+        "posted": "",
+        "language": "",
+        "language_translated": False,
+        "parent": None,
+    }
+
+    gdd_block = re.search(r'<div id="gdd">(.*?)</div>', text or "", re.DOTALL)
+    if not gdd_block:
+        return fields
+
+    cells: Dict[str, str] = {}
+    for label, value in re.findall(
+        r'<td class="gdt1">\s*([^<:]+):\s*</td>\s*<td class="gdt2">(.*?)</td>',
+        gdd_block.group(1),
+        re.DOTALL,
+    ):
+        cells[label.strip().rstrip(":")] = value
+
+    fields["posted"] = util.parse_gallery_datetime(
+        _plain_gdd_text(cells.get("Posted", ""))
+    )
+
+    language_html = cells.get("Language", "")
+    fields["language_translated"] = bool(
+        re.search(
+            r'<span[^>]*\bhalp\b[^>]*>\s*TR\s*</span>',
+            language_html,
+            re.IGNORECASE,
+        )
+    )
+    language_html = re.sub(
+        r'<span[^>]*\bhalp\b[^>]*>.*?</span>',
+        "",
+        language_html,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    fields["language"] = _plain_gdd_text(language_html)
+    fields["parent"] = _parse_parent_cell(cells.get("Parent", ""))
+    return fields
+
+
+def _parse_rating_fields(text: str) -> Dict[str, Any]:
+    """Parse the gallery rating block into count and average."""
+    count = 0
+    count_match = re.search(r'id="rating_count"[^>]*>\s*([\d,]+)', text or "")
+    if count_match:
+        try:
+            count = int(count_match.group(1).replace(",", ""))
+        except ValueError:
+            count = 0
+
+    average: Optional[float] = None
+    avg_match = re.search(
+        r'id="rating_label"[^>]*>\s*Average:\s*([\d.]+)',
+        text or "",
+        re.IGNORECASE,
+    )
+    if avg_match:
+        try:
+            average = float(avg_match.group(1))
+        except ValueError:
+            average = None
+
+    return {"rating_count": count, "rating_average": average}
 
 
 def flt_metadata(r: HttpRequestResult) -> Dict[str, Any]:
@@ -91,6 +186,8 @@ def flt_metadata(r: HttpRequestResult) -> Dict[str, Any]:
         )
         meta["finished"] = 0
         meta["tags"] = re.findall("toggle_tagmenu\\([^)']+'([^']+)'", r.response.text)
+        meta.update(_parse_gdd_fields(r.response.text))
+        meta.update(_parse_rating_fields(r.response.text))
 
         # TODO: parse cookie to calc thumbnail_cnt (tr_2, ts_m)
         _ = re.findall(

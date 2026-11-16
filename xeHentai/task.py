@@ -11,6 +11,7 @@ import traceback
 import uuid
 import shutil
 import zipfile
+from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional, Set, Tuple
 from threading import RLock
 from dataclasses import dataclass, asdict, field
@@ -41,6 +42,12 @@ class GalleryMeta:
     filelist: Dict[str, Any] = field(default_factory=dict)
     resampled: Dict[str, Any] = field(default_factory=dict)
     sample_hash: List[str] = field(default_factory=list)
+    posted: Optional[datetime] = None
+    language: str = ""
+    language_translated: bool = False
+    parent: Optional[Dict[str, Any]] = None
+    rating_count: int = 0
+    rating_average: Optional[float] = None
     extra: Dict[str, Any] = field(default_factory=dict)
 
     @classmethod
@@ -62,6 +69,12 @@ class GalleryMeta:
             "filelist": dict(self.filelist),
             "resampled": dict(self.resampled),
             "sample_hash": list(self.sample_hash),
+            "posted": self.posted.isoformat(sep=" ") if self.posted else None,
+            "language": self.language,
+            "language_translated": self.language_translated,
+            "parent": dict(self.parent) if self.parent else None,
+            "rating_count": self.rating_count,
+            "rating_average": self.rating_average,
             "gjname": self.title_japanese,
             "gnname": self.title_primary,
         }
@@ -87,6 +100,23 @@ class GalleryMeta:
         self.filelist = dict(data.get("filelist", self.filelist) or {})
         self.resampled = dict(data.get("resampled", self.resampled) or {})
         self.sample_hash = list(data.get("sample_hash", self.sample_hash) or [])
+        self.posted = util.parse_gallery_datetime(
+            data.get("posted", self.posted)
+        )
+        self.language = str(data.get("language", self.language) or "")
+        self.language_translated = bool(
+            data.get("language_translated", self.language_translated)
+        )
+        parent = data.get("parent", self.parent)
+        self.parent = dict(parent) if isinstance(parent, dict) else None
+        self.rating_count = int(data.get("rating_count", self.rating_count) or 0)
+        rating_average = data.get("rating_average", self.rating_average)
+        try:
+            self.rating_average = (
+                float(rating_average) if rating_average is not None else None
+            )
+        except (TypeError, ValueError):
+            self.rating_average = None
 
         known_keys = {
             "title_japanese",
@@ -102,6 +132,12 @@ class GalleryMeta:
             "filelist",
             "resampled",
             "sample_hash",
+            "posted",
+            "language",
+            "language_translated",
+            "parent",
+            "rating_count",
+            "rating_average",
         }
         for key, value in data.items():
             if key not in known_keys:

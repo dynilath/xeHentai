@@ -9,6 +9,7 @@ import sys
 import uuid
 import random
 import html
+from datetime import datetime, timezone
 
 from ..const import *
 
@@ -103,6 +104,35 @@ def parse_ban_seconds(reason, default=IP_BAN_FALLBACK_SECONDS):
         matched = True
 
     return total if matched and total > 0 else default
+
+def parse_gallery_datetime(value):
+    """Parse the site's ``Posted`` timestamp as a UTC-aware datetime."""
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        if value is None:
+            return None
+        text = str(value).strip()
+        if not text:
+            return None
+
+        parsed = None
+        for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+            try:
+                parsed = datetime.strptime(text, fmt)
+                break
+            except ValueError:
+                continue
+        if parsed is None:
+            try:
+                parsed = datetime.fromisoformat(text)
+            except ValueError:
+                return None
+
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
 
 def htmlunescape(s:str) -> str:
     return html.unescape(s)

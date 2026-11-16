@@ -185,6 +185,14 @@ async def get_task(guid: str, request: Request):
             phase_state=task.state,
             title=task.meta.title if task.meta else "",
             title_japanese=task.meta.title_japanese if task.meta else None,
+            posted=task.meta.posted if task.meta else None,
+            language=task.meta.language if task.meta else "",
+            language_translated=(
+                task.meta.language_translated if task.meta else False
+            ),
+            parent=task.meta.parent if task.meta else None,
+            rating_count=task.meta.rating_count if task.meta else 0,
+            rating_average=task.meta.rating_average if task.meta else None,
             total=task.meta.total if task.meta else 0,
             done=len(task._flist_done),
             tags=task.meta.tags if task.meta else [],

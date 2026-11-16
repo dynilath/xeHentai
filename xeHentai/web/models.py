@@ -1,5 +1,6 @@
 """Pydantic models for xeHentai REST API request/response schemas."""
 
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
@@ -81,6 +82,12 @@ class TaskDetailResponse(BaseModel):
     phase_state: int
     title: str
     title_japanese: Optional[str] = None
+    posted: Optional[datetime] = None
+    language: str = ""
+    language_translated: bool = False
+    parent: Optional[Dict[str, Any]] = None
+    rating_count: int = 0
+    rating_average: Optional[float] = None
     total: int
     done: int
     tags: List[Any] = Field(default_factory=list)

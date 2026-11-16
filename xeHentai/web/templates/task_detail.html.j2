@@ -109,6 +109,63 @@
         {% endif %}
     </div>
 
+    <!-- Gallery Info -->
+    {% if posted or language or parent or rating_count or rating_average is not none %}
+    <div class="bg-white rounded-lg shadow-sm border p-6">
+        <h2 class="text-lg font-semibold mb-3">Gallery Info</h2>
+        <table class="w-full text-sm">
+            <tbody class="divide-y divide-gray-100">
+                {% if posted %}
+                <tr>
+                    <td class="py-2 pr-4 w-32 text-gray-500">Posted</td>
+                    <td class="py-2 text-gray-800">{{ posted.strftime('%Y-%m-%d %H:%M') }} UTC</td>
+                </tr>
+                {% endif %}
+                {% if language %}
+                <tr>
+                    <td class="py-2 pr-4 text-gray-500">Language</td>
+                    <td class="py-2 text-gray-800">
+                        {{ language }}
+                        {% if language_translated %}
+                        <span class="ml-2 inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">Translated</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endif %}
+                <tr>
+                    <td class="py-2 pr-4 text-gray-500">Rating</td>
+                    <td class="py-2 text-gray-800">
+                        {% if rating_average is not none %}
+                        <span class="font-medium">{{ '%.2f'|format(rating_average) }}</span> / 5
+                        {% else %}
+                        <span class="text-gray-400">Not rated</span>
+                        {% endif %}
+                        {% if rating_count %}
+                        <span class="ml-2 text-xs text-gray-500">({{ rating_count }} votes)</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                <tr>
+                    <td class="py-2 pr-4 text-gray-500">Parent</td>
+                    <td class="py-2 text-gray-800">
+                        {% if parent %}
+                            {% if parent.guid %}
+                            <a href="/tasks/{{ parent.guid }}" class="text-blue-600 hover:underline">{{ parent.gid }}</a>
+                            {% elif parent.url %}
+                            <a href="{{ parent.url }}" target="_blank" rel="noopener" class="text-blue-600 hover:underline">{{ parent.gid }}</a>
+                            {% else %}
+                            {{ parent.gid }}
+                            {% endif %}
+                        {% else %}
+                        <span class="text-gray-400">None</span>
+                        {% endif %}
+                    </td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+
     <!-- Tags -->
     {% if tag_groups %}
     <div class="bg-white rounded-lg shadow-sm border p-6">

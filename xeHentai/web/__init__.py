@@ -602,6 +602,16 @@ def create_app(xeH: HostProtocol) -> FastAPI:
             sub_row = session_store.get_subscription_by_gid(str(task.gid))
             subscription_id = int(sub_row["id"]) if sub_row else None
 
+            parent = task.meta.parent if task.meta else None
+            parent_info = None
+            if isinstance(parent, dict) and parent.get("gid"):
+                parent_gid = str(parent["gid"])
+                parent_info = {
+                    **parent,
+                    "gid": parent_gid,
+                    "guid": session_store.find_guid_by_gid(parent_gid),
+                }
+
             # Group tags by prefix. Each entry carries the display label and
             # the full namespace:value tag (URL-encoded) so the template can
             # link it to /tasks?f_search=<tag> for tag-based search.
@@ -654,6 +664,16 @@ def create_app(xeH: HostProtocol) -> FastAPI:
                 "state_css": _state_css(task.state),
                 "title": task.meta.title if task.meta else "",
                 "title_japanese": task.meta.title_japanese if task.meta else "",
+                "posted": task.meta.posted if task.meta else "",
+                "language": task.meta.language if task.meta else "",
+                "language_translated": (
+                    task.meta.language_translated if task.meta else False
+                ),
+                "parent": parent_info,
+                "rating_count": task.meta.rating_count if task.meta else 0,
+                "rating_average": (
+                    task.meta.rating_average if task.meta else None
+                ),
                 "total": total,
                 "done": done,
                 "finished_at": finished_at,
