@@ -188,6 +188,7 @@ def flt_metadata(r: HttpRequestResult) -> Dict[str, Any]:
         meta["tags"] = re.findall("toggle_tagmenu\\([^)']+'([^']+)'", r.response.text)
         meta.update(_parse_gdd_fields(r.response.text))
         meta.update(_parse_rating_fields(r.response.text))
+        meta["metaVersion"] = CURRENT_META_VERSION
 
         # TODO: parse cookie to calc thumbnail_cnt (tr_2, ts_m)
         _ = re.findall(

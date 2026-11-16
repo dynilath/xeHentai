@@ -23,7 +23,6 @@ from . import util
 from . import reuse_index
 from .task_config import CoreConfig, TaskConfig
 from .const import *
-from .const import __version__
 from queue import Queue
 
 from .util import checkfile
@@ -48,6 +47,7 @@ class GalleryMeta:
     parent: Optional[Dict[str, Any]] = None
     rating_count: int = 0
     rating_average: Optional[float] = None
+    meta_version: int = 0
     extra: Dict[str, Any] = field(default_factory=dict)
 
     @classmethod
@@ -75,6 +75,7 @@ class GalleryMeta:
             "parent": dict(self.parent) if self.parent else None,
             "rating_count": self.rating_count,
             "rating_average": self.rating_average,
+            "metaVersion": self.meta_version,
             "gjname": self.title_japanese,
             "gnname": self.title_primary,
         }
@@ -117,6 +118,13 @@ class GalleryMeta:
             )
         except (TypeError, ValueError):
             self.rating_average = None
+        try:
+            self.meta_version = int(
+                data.get("metaVersion", data.get("meta_version", self.meta_version))
+                or 0
+            )
+        except (TypeError, ValueError):
+            self.meta_version = 0
 
         known_keys = {
             "title_japanese",
@@ -138,6 +146,8 @@ class GalleryMeta:
             "parent",
             "rating_count",
             "rating_average",
+            "metaVersion",
+            "meta_version",
         }
         for key, value in data.items():
             if key not in known_keys:
@@ -162,6 +172,13 @@ class ArchiveMeta:
     download_ori: bool
     url: str
     fid_page_hash_map: Optional[Dict[str, str]] = None
+    meta_version: int = 0
+    posted: Optional[str] = None
+    language: str = ""
+    language_translated: bool = False
+    parent: Optional[Dict[str, Any]] = None
+    rating_count: int = 0
+    rating_average: Optional[float] = None
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "ArchiveMeta":
@@ -179,6 +196,18 @@ class ArchiveMeta:
             title_japanese = str(data.get("title_japanese", data.get("gjname", "")))
             title_primary = str(data.get("title_primary", data.get("gnname", "")))
 
+            posted = data.get("posted")
+            if posted is not None:
+                posted = str(posted)
+            parent = data.get("parent")
+            parent = dict(parent) if isinstance(parent, dict) else None
+            rating_average = data.get("rating_average")
+            if rating_average is not None:
+                try:
+                    rating_average = float(rating_average)
+                except (TypeError, ValueError):
+                    rating_average = None
+
             return cls(
                 title_japanese=title_japanese,
                 title_primary=title_primary,
@@ -188,6 +217,17 @@ class ArchiveMeta:
                 download_ori=bool(data["download_ori"]),
                 url=str(data["url"]),
                 fid_page_hash_map=fid_page_hash_map,
+                meta_version=int(
+                    data.get("metaVersion", data.get("meta_version", 0)) or 0
+                ),
+                posted=posted,
+                language=str(data.get("language", "") or ""),
+                language_translated=bool(
+                    data.get("language_translated", False)
+                ),
+                parent=parent,
+                rating_count=int(data.get("rating_count", 0) or 0),
+                rating_average=rating_average,
             )
         except (TypeError, ValueError) as e:
             raise ValueError(f"Invalid archive metadata types: {e}")
@@ -195,6 +235,7 @@ class ArchiveMeta:
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization with legacy aliases."""
         data = asdict(self)
+        data["metaVersion"] = data.pop("meta_version")
         # Legacy field aliases for backward compatibility.
         data["gjname"] = self.title_japanese
         data["gnname"] = self.title_primary
@@ -538,11 +579,18 @@ class Task(object):
             download_ori=self.config["download_ori"],
             url=self.url,
             fid_page_hash_map=self.fid_2_page_hash_map,
+            meta_version=self.meta.meta_version,
+            posted=(
+                self.meta.posted.isoformat() if self.meta.posted else None
+            ),
+            language=self.meta.language,
+            language_translated=self.meta.language_translated,
+            parent=dict(self.meta.parent) if self.meta.parent else None,
+            rating_count=self.meta.rating_count,
+            rating_average=self.meta.rating_average,
         )
-        json_zip_meta = json.dumps(archive_meta.to_dict())
-        return ("xeHentai Archiver v%s\n%s" % (__version__, json_zip_meta)).encode(
-            "UTF-8"
-        )
+        json_zip_meta = json.dumps(archive_meta.to_dict(), ensure_ascii=False)
+        return (ARCHIVE_HEADER + "\n" + json_zip_meta).encode("UTF-8")
 
     def update_meta(self, meta: Dict[str, Any]) -> None:
         """Update metadata with type validation for critical fields"""
@@ -773,7 +821,9 @@ class Task(object):
                 metadata = ArchiveMeta.decode_meta(comment_str)
 
                 # Check marker, url, and file count
-                marker_ok = comment_str.startswith("xeHentai Archiver v")
+                marker_ok = comment_str.startswith(
+                    ARCHIVE_HEADER
+                ) or comment_str.startswith("xeHentai Archiver v")
                 url_ok = metadata is not None and metadata.url == self.url
                 file_count = len(
                     [_n for _n in zipfile_target.namelist() if not _n.endswith("/")]

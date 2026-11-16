@@ -37,7 +37,7 @@ _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
-from xeHentai.const import __version__
+from xeHentai.const import ARCHIVE_HEADER
 from xeHentai.task import ArchiveMeta
 from xeHentai.util.checkfile import buffer_hash, detect_image_ext_buffer
 
@@ -148,8 +148,8 @@ def _build_saving_file_name(total: int, fid: str, ext: str) -> str:
 
 def _encode_archive_comment(meta: ArchiveMeta) -> bytes:
     """Encode *meta* as a zip comment string (same format as ``Task.encode_meta``)."""
-    payload = json.dumps(meta.to_dict())
-    return ("xeHentai Archiver v%s\n%s" % (__version__, payload)).encode("UTF-8")
+    payload = json.dumps(meta.to_dict(), ensure_ascii=False)
+    return (ARCHIVE_HEADER + "\n" + payload).encode("UTF-8")
 
 
 # ---------------------------------------------------------------------------

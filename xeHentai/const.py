@@ -34,6 +34,11 @@ ANDROID = 'ANDROID_ARGUMENT' in os.environ
 __version__ = "2.020-dy-fork.1"
 DEVELOPMENT = True
 
+# Independent version for the gallery metadata schema stored in task payloads
+# and archive comments. Bump this when meta fields change.
+CURRENT_META_VERSION = 1
+ARCHIVE_HEADER = "xeHentai Archiver dy-fork"
+
 SCRIPT_NAME = "xeHentai"
 
 # https://github.com/soimort/you-get/you-get
