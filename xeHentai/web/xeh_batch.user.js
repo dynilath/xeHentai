@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         xeHentai Batch Submit
 // @namespace    http://tampermonkey.net/
-// @version      1.4
+// @version      1.5
 // @description  Batch submit e-hentai/exhentai gallery URLs to the connected xeHentai server
 // @author       Da'Inihlus
 // @match        *://e-hentai.org/*
@@ -44,8 +44,7 @@
       saveFailed: "保存失败:",
       setCookie: "设置cookie",
       setCookieTooltip: "发送当前cookie信息到下载服务",
-      browseInXeh: "在xeHentai中浏览",
-      browseInXehTooltip: "在 xeHentai 中打开该任务的详情页",
+      browseInXeh: "在 xeHentai 中打开",
     },
     en: {
       batchTooltip: "Submit all galleries in current search results to download service",
@@ -63,8 +62,7 @@
       saveFailed: "Save failed:",
       setCookie: "Set Cookie",
       setCookieTooltip: "Send current cookie to download service",
-      browseInXeh: "Browse in xeHentai",
-      browseInXehTooltip: "Open this task's detail page in xeHentai",
+      browseInXeh: "Open in xeHentai",
     },
   };
 
@@ -699,24 +697,28 @@
     if (!task || !task.guid) return;
 
     const browseBtn = document.createElement("a");
+    browseBtn.className = "xeh-browse-btn";
     browseBtn.href = `${BASE_URL}/tasks/${encodeURIComponent(task.guid)}`;
     browseBtn.target = "_blank";
     browseBtn.rel = "noopener noreferrer";
-    browseBtn.textContent = t.browseInXeh;
+    browseBtn.textContent = "↗";
+    browseBtn.setAttribute("aria-label", t.browseInXeh);
 
     Object.assign(browseBtn.style, {
-      border: "1px solid #1b5e20",
-      borderRadius: "8px",
-      padding: "6px 10px",
-      background: "#2e7d32",
+      width: "56px",
+      height: "56px",
+      borderRadius: "50%",
+      background: "#1976d2",
       color: "#fff",
-      fontSize: "13px",
+      fontSize: "24px",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
       textDecoration: "none",
-      whiteSpace: "nowrap",
-      boxShadow: "0 1px 3px rgba(0,0,0,0.25)",
+      boxShadow: "0 2px 8px rgba(0,0,0,0.35)",
     });
 
-    const browseBtnWrapped = createHoverTooltipWrapper(browseBtn, t.browseInXehTooltip);
+    const browseBtnWrapped = createHoverTooltipWrapper(browseBtn, t.browseInXeh);
     browseBtnWrapped.id = BROWSE_BUTTON_ID;
     wrapper.insertBefore(browseBtnWrapped, wrapper.firstChild);
   }
