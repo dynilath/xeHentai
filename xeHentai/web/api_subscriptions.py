@@ -87,14 +87,18 @@ async def delete_subscription(sub_id: int, request: Request):
     return SuccessResponse(message="Subscription deleted")
 
 
-@router.post("/{sub_id}/check", response_model=SuccessResponse)
+@router.post("/{sub_id}/check", response_model=SuccessResponse, status_code=202)
 async def check_subscription(sub_id: int, request: Request):
-    """Run a check for a subscription now and wait for it to finish."""
+    """Queue a check for a subscription and return immediately.
+
+    The actual gallery fetch runs on the subscription worker thread, so this
+    endpoint never waits for network I/O or holds the subscription round lock.
+    """
     xeH = request.app.state.xeH
-    status = await run_in_threadpool(xeH._subscriptions.check_now_sync, sub_id)
-    if status is None:
+    queued = await run_in_threadpool(xeH._subscriptions.request_check, sub_id)
+    if not queued:
         raise HTTPException(status_code=404, detail="Subscription not found")
-    return SuccessResponse(message="Check complete: %s" % status)
+    return SuccessResponse(message="Check queued")
 
 
 @router.post("/{sub_id}/pause", response_model=SuccessResponse)

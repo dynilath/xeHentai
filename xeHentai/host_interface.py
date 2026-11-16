@@ -10,6 +10,7 @@ from .task import Task
 
 from .util.logger import Logger
 from .proxy import Proxy
+from .meta_task_queue import MetaTaskQueue
 
 
 class HostInterface(Protocol):
@@ -24,6 +25,9 @@ class HostInterface(Protocol):
 
     proxy: Optional[Proxy]
     """The single configured proxy, or None for direct connections."""
+
+    meta_tasks: MetaTaskQueue
+    """Serialized worker queue for gallery metadata fetches."""
 
     headers: Dict[str, str]
     """HTTP headers to use in requests."""

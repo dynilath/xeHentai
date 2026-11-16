@@ -38,6 +38,7 @@ from .host_interface import HostInterface
 from .i18n import i18n
 from .task import DumplicatedFileInfo, Task
 from .request_wrapper import HttpRequest, HttpRequestResult
+from .meta_task_queue import MetaRequest
 from .exceptions import (
     IPBannedException,
     ImageFileNotFoundException,
@@ -344,20 +345,20 @@ class TaskControl:
         """Async version of Stage: Fetch gallery metadata from E-H site."""
 
         try:
-
-            def work():
-                return req.request(
-                    "GET",
-                    task.url,
-                    proxy=self._host.proxy,
-                    retry=task.config.get("page_retry"),
-                    timeout=task.config.get("page_timeout"),
-                    proxy_wait=False,
+            data = await asyncio.wrap_future(
+                self._host.meta_tasks.fetch(
+                    MetaRequest(
+                        url=task.url,
+                        retry=task.config.get("page_retry", 3),
+                        timeout=task.config.get("page_timeout", 10),
+                        use_proxy=True,
+                        priority=0,
+                        logger_prefix=task_guid,
+                        key="task-meta:%s" % task_guid,
+                    )
                 )
-
-            r = await self._scan_scheduler.submit(work)
-            meta = filters.flt_metadata(r)
-            task.update_meta(meta)
+            )
+            task.update_meta(data.meta)
 
             temp_fid_2_page_url_map = {}
 
@@ -365,7 +366,7 @@ class TaskControl:
                 page_url, unpad_fid, original_file_name = x
                 temp_fid_2_page_url_map[unpad_fid] = page_url
 
-            for x in filters.flt_pageurl(r):
+            for x in data.page_urls:
                 page_scan_success(x)
 
             for fid, page_url in temp_fid_2_page_url_map.items():

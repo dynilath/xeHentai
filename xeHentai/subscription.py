@@ -20,9 +20,9 @@ from __future__ import annotations
 import threading
 import time
 import traceback
+from concurrent.futures import CancelledError
 from typing import Any, Dict, List, Optional
 
-from . import filters
 from . import session_store
 from .exceptions import (
     GalleryNotFoundException,
@@ -31,8 +31,8 @@ from .exceptions import (
     VisibleOnlyInExhentaiException,
 )
 from .i18n import i18n
+from .meta_task_queue import MetaRequest
 from .proxy import ProxyCoolingDown
-from .request_wrapper import HttpRequest
 
 # Task config keys inherited from the old version's task when adding the
 # new-version download task (mirrors xeHentai._TASK_CONFIG_KEYS).
@@ -48,8 +48,10 @@ class SubscriptionManager:
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
-        # Serializes rounds against explicit checks triggered from the web API.
-        self._round_lock = threading.Lock()
+        # Subscription id -> its pending metadata Future. Prevents duplicate
+        # callbacks when a manual check overlaps a periodic round.
+        self._check_futures: Dict[int, Any] = {}
+        self._check_lock = threading.Lock()
 
     @property
     def logger(self):
@@ -77,7 +79,90 @@ class SubscriptionManager:
         """Break the sleep so a newly-due check runs immediately."""
         self._wake.set()
 
-    def _pause_for_ip_ban(self, ex: IPBannedException) -> int:
+    def request_check(self, sub_id: int) -> bool:
+        """Queue an immediate subscription check on the shared meta worker.
+
+        Returns False when the subscription does not exist. The caller only
+        schedules work; the potentially slow HTTP request happens on the
+        meta task worker, not in the API request.
+        """
+        sub = session_store.get_subscription(sub_id)
+        if sub is None:
+            return False
+        self._submit_check(sub, priority=1)
+        return True
+
+    def _submit_check(self, sub: Dict[str, Any], *, priority: int) -> bool:
+        sub_id = int(sub["id"])
+        expected_url = str(sub.get("url", ""))
+        with self._check_lock:
+            if sub_id in self._check_futures:
+                return False
+            future = self._host.meta_tasks.fetch(
+                MetaRequest(
+                    url=expected_url,
+                    retry=self._host.config.get("page_retry", 3),
+                    timeout=self._host.config.get("page_timeout", 10),
+                    priority=priority,
+                    logger_prefix="sub-%d" % sub_id,
+                    key="subscription:%d" % sub_id,
+                )
+            )
+            self._check_futures[sub_id] = future
+        future.add_done_callback(
+            lambda fut: self._on_check_done(sub_id, expected_url, fut)
+        )
+        return True
+
+    def _on_check_done(self, sub_id: int, expected_url: str, future) -> None:
+        try:
+            if future.cancelled():
+                return
+            sub = session_store.get_subscription(sub_id)
+            if sub is None or str(sub.get("url", "")) != expected_url:
+                return
+            try:
+                data = future.result()
+            except CancelledError:
+                return
+            except Exception as ex:
+                self._handle_check_error(sub_id, ex)
+                return
+            try:
+                self._handle_meta(sub, data.meta)
+            except Exception as ex:
+                self._record_error(
+                    sub_id, str(sub.get("gid", "")), "error", str(ex)
+                )
+        finally:
+            with self._check_lock:
+                if self._check_futures.get(sub_id) is future:
+                    self._check_futures.pop(sub_id, None)
+
+    def _handle_check_error(self, sub_id: int, ex: BaseException) -> None:
+        sub = session_store.get_subscription(sub_id)
+        gid = str(sub.get("gid", "")) if sub is not None else ""
+        if isinstance(ex, (IPBannedException, ProxyCoolingDown)):
+            defer_s = self._pause_for_ip_ban(ex)
+            if sub is not None:
+                session_store.update_subscription_fields(
+                    sub_id,
+                    {
+                        "last_check_at": int(time.time()),
+                        "last_status": "error",
+                        "last_error": "IP banned (retry in %ss)" % defer_s,
+                    },
+                )
+        elif isinstance(ex, GalleryRemovedException):
+            self._record_error(sub_id, gid, "removed", str(ex))
+        elif isinstance(ex, GalleryNotFoundException):
+            self._record_error(sub_id, gid, "not_found", str(ex))
+        elif isinstance(ex, VisibleOnlyInExhentaiException):
+            self._record_error(sub_id, gid, "exh_only", str(ex))
+        else:
+            self._record_error(sub_id, gid, "error", str(ex))
+
+    def _pause_for_ip_ban(self, ex: BaseException) -> int:
         """Defer subscriptions and pause downloads for the reported ban time."""
         defer_s = int(max(1.0, getattr(ex, "retry_after", 0.0) or 0.0))
         self.logger.warning(i18n.SUB_ROUND_ABORT_BANNED.format(defer=defer_s))
@@ -87,22 +172,6 @@ class SubscriptionManager:
             task_control.note_ip_ban(defer_s)
         return defer_s
 
-    def check_now_sync(self, sub_id: int) -> Optional[str]:
-        """Run a check for one subscription immediately and block until it
-        finishes, so the caller sees up-to-date status/error fields right
-        away. Returns None if the subscription does not exist."""
-        sub = session_store.get_subscription(sub_id)
-        if sub is None:
-            return None
-        with self._round_lock:
-            try:
-                return self.check_one(sub)
-            except IPBannedException as ex:
-                self._pause_for_ip_ban(ex)
-                return self._record_error(
-                    int(sub["id"]), str(sub.get("gid", "")), "error", "IP banned"
-                )
-
     # ── main loop ───────────────────────────────────────────────────────
 
     def _loop(self) -> None:
@@ -111,8 +180,7 @@ class SubscriptionManager:
             try:
                 if self._enabled():
                     self._wake.clear()
-                    with self._round_lock:
-                        self._run_round()
+                    self._run_round()
                 sleep_s = self._compute_sleep()
             except Exception:
                 self.logger.warning(traceback.format_exc())
@@ -144,6 +212,8 @@ class SubscriptionManager:
         return max(5.0, min(60.0, delta))
 
     def _run_round(self) -> None:
+        if not self._enabled():
+            return
         due = session_store.list_due_subscriptions(int(time.time()))
         if not due:
             return
@@ -155,50 +225,15 @@ class SubscriptionManager:
                 # Interruptible pacing between gallery fetches.
                 self._wake.wait(timeout=pacing)
                 self._wake.clear()
-            try:
-                self.check_one(sub)
-            except IPBannedException as ex:
-                self._pause_for_ip_ban(ex)
-                break
+            self._submit_check(sub, priority=10)
 
     # ── single subscription check ───────────────────────────────────────
 
-    def check_one(self, sub: Dict[str, Any]) -> str:
-        """Fetch the gallery page once and act on newer versions.
-
-        Returns the recorded last_status. Raises IPBannedException to the
-        caller (round-level condition); all other failures are recorded on
-        the subscription row.
-        """
+    def _handle_meta(self, sub: Dict[str, Any], meta: Dict[str, Any]) -> None:
+        """Apply a successful metadata fetch to one subscription."""
         sub_id = int(sub["id"])
         gid = str(sub.get("gid", ""))
         url = str(sub.get("url", ""))
-
-        req = HttpRequest(self._host.headers, self.logger, logger_prefix="sub-%d" % sub_id)
-        try:
-            r = req.request(
-                "GET",
-                url,
-                retry=self._host.config.get("page_retry", 3),
-                timeout=self._host.config.get("page_timeout", 10),
-                proxy=self._host.proxy,
-                proxy_wait=False,
-            )
-            meta = filters.flt_metadata(r)
-        except IPBannedException:
-            raise
-        except ProxyCoolingDown as ex:
-            raise IPBannedException(
-                url, "%d seconds" % int(ex.retry_after)
-            ) from ex
-        except GalleryRemovedException as ex:
-            return self._record_error(sub_id, gid, "removed", str(ex))
-        except GalleryNotFoundException as ex:
-            return self._record_error(sub_id, gid, "not_found", str(ex))
-        except VisibleOnlyInExhentaiException as ex:
-            return self._record_error(sub_id, gid, "exh_only", str(ex))
-        except Exception as ex:
-            return self._record_error(sub_id, gid, "error", str(ex))
 
         now = int(time.time())
         interval_s = self._interval_seconds()
@@ -234,10 +269,11 @@ class SubscriptionManager:
                 self.logger.warning(
                     i18n.SUB_ADD_TASK_FAIL.format(sid=sub_id, ret=ret, url=new_url)
                 )
-                return self._record_error(
+                self._record_error(
                     sub_id, gid, "error",
                     "add new-version task failed (ret=%d): %s" % (ret, new_url),
                 )
+                return
 
             self.logger.info(
                 i18n.SUB_ADD_TASK_OK.format(sid=sub_id, guid=new_task_guid, url=new_url)
@@ -260,7 +296,7 @@ class SubscriptionManager:
                 {"last_check_at": now, "next_check_at": now + int(interval_s),
                  "last_error": ""},
             )
-            return "new_version"
+            return
 
         fields: Dict[str, Any] = {
             "last_check_at": now,
@@ -286,7 +322,7 @@ class SubscriptionManager:
             fields["title"] = title
         session_store.update_subscription_fields(sub_id, fields)
         self.logger.debug(i18n.SUB_CHECK_OK.format(sid=sub_id, gid=gid))
-        return "ok"
+        return
 
     def _record_error(self, sub_id: int, gid: str, status: str, error: str) -> str:
         now = int(time.time())

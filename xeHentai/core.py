@@ -13,6 +13,7 @@ from typing import List, Optional
 from .request_wrapper import HttpRequest
 from .exceptions import IPBannedException
 from .task import Task
+from .meta_task_queue import MetaTaskQueue
 from . import reuse_index
 from . import session_store
 from . import util
@@ -142,6 +143,7 @@ class xeHentai(HostInterface):
         self.has_login = False
         self.global_reuse_index = reuse_index.ensure_reuse_index()
         self._task_control = TaskControl(self)
+        self.meta_tasks = MetaTaskQueue(self, self.logger)
         self._subscriptions = SubscriptionManager(self)
         self.load_session()
 
@@ -465,6 +467,7 @@ class xeHentai(HostInterface):
         for guid in active_guids:
             self._dehydrate_task(guid)
         tc.join_all()
+        self.meta_tasks.stop()
         self.logger.cleanup()
         tc._exit = XEH_STATE_CLEAN
 

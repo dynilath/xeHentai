@@ -52,7 +52,7 @@
             <tbody>
                 {% if items %}
                 {% for s in items %}
-                <tr class="border-b last:border-b-0 hover:bg-gray-50" id="sub-row-{{ s.id }}">
+                <tr class="border-b last:border-b-0 hover:bg-gray-50" id="sub-row-{{ s.id }}" data-last-check="{{ s.last_check_at }}">
                     <td class="py-3 px-4 max-w-xs">
                         {% if s.task_guid %}
                         <a href="/tasks/{{ s.task_guid }}" class="text-sm text-blue-600 hover:underline truncate block" title="{{ s.title|e }}">{{ s.title }}</a>
@@ -76,7 +76,7 @@
                         <div class="flex gap-1.5">
                             <button hx-post="/api/subscriptions/{{ s.id }}/check" hx-swap="none"
                                     hx-disabled-elt="this"
-                                    hx-on:htmx:afterRequest="window._subAction(event)"
+                                    hx-on:htmx:afterRequest="window._subCheck(event)"
                                     class="px-2.5 py-1 bg-blue-50 text-blue-700 text-xs font-medium rounded hover:bg-blue-100 border border-blue-200 disabled:opacity-50">
                                 Check now
                             </button>
@@ -129,6 +129,49 @@ window._subAction = function(e) {
         try { detail = JSON.parse(xhr.responseText).detail || ""; } catch (err) {}
         showToast("Action failed: " + (detail || ("HTTP " + xhr.status)), "error");
     }
+};
+
+// "Check now" is queued, not completed, by the API. Poll the row until its
+// last_check_at changes, then reload so the new status is visible.
+window._subCheck = function(e) {
+    if (!e.detail.successful) {
+        var xhr = e.detail.xhr;
+        var detail = "";
+        try { detail = JSON.parse(xhr.responseText).detail || ""; } catch (err) {}
+        showToast("Check failed: " + (detail || ("HTTP " + xhr.status)), "error");
+        return;
+    }
+
+    var row = e.detail.elt.closest("tr");
+    var subId = row ? row.id.replace("sub-row-", "") : null;
+    var before = row ? row.getAttribute("data-last-check") : null;
+    showToast("Check queued", "success");
+
+    if (!subId) {
+        setTimeout(function() { window.location.reload(); }, 1500);
+        return;
+    }
+
+    var tries = 0;
+    var timer = setInterval(function() {
+        tries += 1;
+        fetch("/api/subscriptions", { headers: { "Accept": "application/json" } })
+            .then(function(resp) { return resp.json(); })
+            .then(function(items) {
+                var item = items.find(function(x) { return String(x.id) === subId; });
+                if (!item) return;
+                if (String(item.last_check_at || 0) !== String(before || 0) || tries >= 30) {
+                    clearInterval(timer);
+                    window.location.reload();
+                }
+            })
+            .catch(function() {
+                if (tries >= 30) {
+                    clearInterval(timer);
+                    window.location.reload();
+                }
+            });
+    }, 1000);
 };
 
 // Add-subscribe form: reload on success, toast on duplicate/invalid URL.

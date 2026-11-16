@@ -751,6 +751,7 @@ def create_app(xeH: HostProtocol) -> FastAPI:
                 "status_css": status_css,
                 "last_error": row.get("last_error", ""),
                 "last_check": _fmt_ts(row.get("last_check_at")),
+                "last_check_at": int(row.get("last_check_at") or 0),
                 "next_check": _fmt_ts(row.get("next_check_at")) if row.get("enabled", True) else "—",
                 "version_count": int(row.get("version_count", 0) or 0),
                 "task_guid": task_guid,
