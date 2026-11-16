@@ -131,7 +131,7 @@ config_tags = {
     "scan_thread_cnt": "扫描页面线程数",
     "download_thread_cnt": "下载图片线程数",
     "async_task_concurrency": "最大同时执行的任务数",
-    "page_interval": "页面请求间隔（秒）",
+    "page_interval": "页面请求之间的全局最小间隔（秒）",
     "page_retry": "页面请求重试次数",
     "page_timeout": "页面请求超时（秒）",
     "download_retry": "图片下载重试次数",

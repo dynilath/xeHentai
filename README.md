@@ -56,7 +56,7 @@ changed from the Web UI's Config page.
 | `performance.scan_thread_cnt` | Page-scan thread count | `1` |
 | `performance.download_thread_cnt` | Image-download thread count | `5` |
 | `performance.async_task_concurrency` | Max concurrent tasks | `1` |
-| `performance.page_interval` | Interval between page requests (s) | `0.5` |
+| `performance.page_interval` | Global minimum interval between page requests (s) | `0.5` |
 | `logging.path` | Log file path | `eh.log` |
 | `subscription.enabled` | Enable gallery subscription checks | `true` |
 | `subscription.check_interval` | Hours between subscription checks | `24` |

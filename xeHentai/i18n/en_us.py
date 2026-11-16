@@ -130,7 +130,7 @@ config_tags = {
     "scan_thread_cnt": "Page-scan thread count",
     "download_thread_cnt": "Image-download thread count",
     "async_task_concurrency": "Max concurrent tasks",
-    "page_interval": "Interval between page requests (seconds)",
+    "page_interval": "Global minimum interval between page requests (seconds)",
     "page_retry": "Page request retry count",
     "page_timeout": "Page request timeout (seconds)",
     "download_retry": "Image download retry count",

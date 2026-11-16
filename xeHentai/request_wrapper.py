@@ -86,6 +86,7 @@ class HttpRequest(object):
         proxy_wait=False,
         logger: Optional[Logger] = None,
         logger_prefix=None,
+        page_limiter=None,
     ):
         logger = self.logger if logger is None else logger
         logger_prefix = self.logger_prefix if logger_prefix is None else logger_prefix
@@ -110,6 +111,9 @@ class HttpRequest(object):
                     )
                 else:
                     f = self.session.request
+
+                if page_limiter is not None:
+                    page_limiter.wait()
 
                 r = f(
                     method,

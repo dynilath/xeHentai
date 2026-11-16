@@ -39,6 +39,7 @@ from .i18n import i18n
 from .task import DumplicatedFileInfo, Task
 from .request_wrapper import HttpRequest, HttpRequestResult
 from .meta_task_queue import MetaRequest
+from .rate_limit import PageRateLimiter
 from .exceptions import (
     IPBannedException,
     ImageFileNotFoundException,
@@ -98,9 +99,9 @@ class TaskControl:
         self._running_set: set[str] = set()
 
         self._scan_scheduler = Scheduler(
-            workers=host.config.get("scan_thread_cnt", 1),
-            interval=host.config.get("page_interval", 0.5),
+            workers=host.config.get("scan_thread_cnt", 1)
         )
+        self.page_limiter = PageRateLimiter(host.config.get("page_interval", 0.5))
         self._download_scheduler = Scheduler(
             workers=host.config.get("download_thread_cnt", 5)
         )
@@ -254,6 +255,7 @@ class TaskControl:
                 retry=task.config.get("page_retry"),
                 timeout=task.config.get("page_timeout"),
                 proxy=self._host.proxy,
+                page_limiter=self.page_limiter,
             )
             meta = filters.flt_metadata(res)
 
@@ -274,6 +276,7 @@ class TaskControl:
                     retry=task.config.get("page_retry"),
                     timeout=task.config.get("page_timeout"),
                     proxy=self._host.proxy,
+                    page_limiter=self.page_limiter,
                 )
 
             awaitables.append(self._scan_scheduler.submit(work))
@@ -406,6 +409,7 @@ class TaskControl:
                         timeout=task.config.get("page_timeout"),
                         proxy=self._host.proxy if do_proxy_page else None,
                         proxy_wait=False,
+                        page_limiter=self.page_limiter,
                     )
 
                 awaitables.append(self._scan_scheduler.submit(work))
@@ -547,6 +551,7 @@ class TaskControl:
                     timeout=task.config.get("page_timeout"),
                     proxy=self._host.proxy if do_proxy_scan else None,
                     proxy_wait=False,
+                    page_limiter=self.page_limiter,
                 )
 
             r = await self._scan_scheduler.submit(work)

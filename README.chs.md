@@ -52,7 +52,7 @@ python xeH.py
 | `performance.scan_thread_cnt` | 扫描页面线程数 | `1` |
 | `performance.download_thread_cnt` | 下载图片线程数 | `5` |
 | `performance.async_task_concurrency` | 最大同时任务数 | `1` |
-| `performance.page_interval` | 页面请求间隔（秒） | `0.5` |
+| `performance.page_interval` | 页面请求之间的全局最小间隔（秒） | `0.5` |
 | `logging.path` | 日志文件路径 | `eh.log` |
 
 完整配置项见 `config.yml`。

@@ -156,6 +156,9 @@ class MetaTaskQueue:
             timeout=request.timeout,
             proxy=self._host.proxy if request.use_proxy else None,
             proxy_wait=False,
+            page_limiter=getattr(
+                getattr(self._host, "_task_control", None), "page_limiter", None
+            ),
         )
         meta = filters.flt_metadata(response)
         page_urls = filters.flt_pageurl(response)

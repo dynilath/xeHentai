@@ -96,7 +96,7 @@ class PerformanceConfig(BaseModel):
     scan_thread_cnt: int = Field(default=1, ge=1, description="Threads for scanning pages")
     download_thread_cnt: int = Field(default=5, ge=1, description="Threads for downloading images")
     async_task_concurrency: int = Field(default=1, ge=1, description="Max concurrent task pipelines")
-    page_interval: float = Field(default=0.5, ge=0, description="Interval between page requests (seconds)")
+    page_interval: float = Field(default=0.5, ge=0, description="Global minimum interval between page requests (seconds)")
     page_retry: int = Field(default=3, ge=0, description="Page request retry count")
     page_timeout: int = Field(default=10, ge=1, description="Page request timeout (seconds)")
     download_retry: int = Field(default=5, ge=0, description="Image download retry count")

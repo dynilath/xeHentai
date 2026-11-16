@@ -263,6 +263,10 @@ class xeHentai(HostInterface):
                 i18n.PROXY_CONFIGURED
                 % (self.proxy.addr if self.proxy else "none")
             )
+        if "page_interval" in cfg_dict:
+            self._task_control.page_limiter.set_interval(
+                self.config.get("page_interval", 0.5)
+            )
         if self.config["dir"] and not os.path.exists(self.config["dir"]):
             try:
                 os.makedirs(self.config["dir"])
@@ -435,6 +439,7 @@ class xeHentai(HostInterface):
                 timeout=self.config.get("page_timeout", 10),
                 proxy=self.proxy,
                 proxy_wait=False,
+                page_limiter=self._task_control.page_limiter,
             )
             meta = filters.flt_metadata(r)
         except Exception as ex:
@@ -805,6 +810,7 @@ class xeHentai(HostInterface):
             "POST",
             LOGIN_URL,
             data=logindata,
+            page_limiter=self._task_control.page_limiter,
         )
 
         coo = r.response.headers.get("set-cookie")
