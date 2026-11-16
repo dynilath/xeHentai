@@ -77,7 +77,7 @@ THREAD_SWEEP_OUT = "thread-%s is dead, deref it"
 QUEUE = "queue"
 
 PROXY_COOLING_DOWN = "proxy banned, cooling down for about %ss"
-IP_BAN_PAUSE = "IP banned, all downloads paused until %s"
+IP_BAN_PAUSE = "IP banned, all downloads paused until {until}"
 
 # forked i18n items
 DF_FULLY_MATCHED = "[guid={guid}] task found fully-matched zip (same gid/hash) at {path}"

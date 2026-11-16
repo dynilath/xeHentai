@@ -436,7 +436,7 @@ class xeHentai(HostInterface):
             )
             meta = filters.flt_metadata(r)
         except Exception as ex:
-            if isinstance(ex, IPBannedException):
+            if isinstance(ex, (IPBannedException, proxy.ProxyCoolingDown)):
                 self._task_control.note_ip_ban(ex.retry_after)
             if cold:
                 self._dehydrate_task(guid)

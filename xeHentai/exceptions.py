@@ -5,6 +5,7 @@ import traceback
 from typing import Never, Optional
 
 from .util import parse_ban_seconds
+from .proxy import ProxyCoolingDown
 
 from .const import (
     TASK_STATE_FAILED,
@@ -247,6 +248,13 @@ def raise_for_stage_exception(
     """
 
     reason = ex.reason if isinstance(ex, CrawlerException) and ex.reason else traceback.format_exc()
+
+    if isinstance(ex, ProxyCoolingDown):
+        raise TaskPause(
+            str(ex),
+            retry_after=getattr(ex, "retry_after", 0.0),
+            result=result,
+        ) from ex
 
     if isinstance(ex, IPBannedException):
         raise TaskPause(

@@ -10,7 +10,7 @@ from .exceptions import (
     RequestRetryExhaustedException,
 )
 from .i18n import i18n
-from .proxy import Proxy, ProxyCoolingDown
+from .proxy import Proxy
 from .util.logger import Logger
 
 import random
@@ -124,14 +124,6 @@ class HttpRequest(object):
                 if not stream:
                     content = r.content
 
-            except ProxyCoolingDown as ex:
-                last_ex = ex
-                logger.debug(
-                    "%s %s %s: %s" % (logger_prefix, method, current_url, str(ex))
-                )
-                time.sleep(random.random() + 0.618)
-                retry_count += 1
-                continue
             except requests.RequestException as ex:
                 logger.debug(
                     "%s %s %s: %s" % (logger_prefix, method, current_url, str(ex))

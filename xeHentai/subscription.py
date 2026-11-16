@@ -31,6 +31,7 @@ from .exceptions import (
     VisibleOnlyInExhentaiException,
 )
 from .i18n import i18n
+from .proxy import ProxyCoolingDown
 from .request_wrapper import HttpRequest
 
 # Task config keys inherited from the old version's task when adding the
@@ -186,6 +187,10 @@ class SubscriptionManager:
             meta = filters.flt_metadata(r)
         except IPBannedException:
             raise
+        except ProxyCoolingDown as ex:
+            raise IPBannedException(
+                url, "%d seconds" % int(ex.retry_after)
+            ) from ex
         except GalleryRemovedException as ex:
             return self._record_error(sub_id, gid, "removed", str(ex))
         except GalleryNotFoundException as ex:

@@ -78,7 +78,7 @@ THREAD_SWEEP_OUT = "绅士-%s 挂了, 不再理它"
 QUEUE = "队列"
 
 PROXY_COOLING_DOWN = "代理被ban，将在约%s秒后恢复"
-IP_BAN_PAUSE = "IP 被封，所有下载暂停到 %s"
+IP_BAN_PAUSE = "IP 被封，所有下载暂停到 {until}"
 
 # forked i18n items
 DF_FULLY_MATCHED = "[guid={guid}] 任务找到完全匹配的压缩包 (相同的 gid/hash)，位于 {path}"
