@@ -8,7 +8,7 @@ Callers receive a :class:`concurrent.futures.Future` and decide whether to
 wait for it (task stages) or attach a completion callback (subscriptions).
 
 Jobs are deduplicated by key while queued/running and run one at a time so
-subscription checks, task GET_META stages and future refetch work all share
+subscription checks, task GET_META stages and refetch work all share
 the same site pacing and IP-ban gate.
 """
 
@@ -34,8 +34,9 @@ class MetaRequest:
     retry: int = 3
     timeout: float = 10.0
     use_proxy: bool = True
-    # Lower values run first. Task GET_META and manual checks should be lower
-    # than periodic subscription checks.
+    # Lower values run first. Task GET_META (0) and manual checks (1) run
+    # before periodic subscription checks (10); background bulk refetches use
+    # an even lower priority (20) so they cannot starve the scheduler.
     priority: int = 10
     logger_prefix: str = "meta"
     key: Optional[str] = None

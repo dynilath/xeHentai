@@ -58,6 +58,18 @@ class TaskRetryRequest(BaseModel):
     url: Optional[str] = None
 
 
+class TaskRefetchMetaRequest(BaseModel):
+    guids: List[str] = Field(..., min_length=1, max_length=1000)
+
+
+class TaskRefetchMetaResponse(BaseModel):
+    message: str
+    queued: int = 0
+    not_found: List[str] = Field(default_factory=list)
+    busy: List[str] = Field(default_factory=list)
+    failed: List[str] = Field(default_factory=list)
+
+
 class ImageInfo(BaseModel):
     fid: str
     url: str

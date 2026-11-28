@@ -8,12 +8,12 @@ import os
 import re
 import sys
 import traceback
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from .request_wrapper import HttpRequest
 from .exceptions import IPBannedException
 from .task import Task
-from .meta_task_queue import MetaTaskQueue
+from .meta_task_queue import MetaTaskQueue, MetaRequest
 from . import reuse_index
 from . import session_store
 from . import util
@@ -118,6 +118,10 @@ class xeHentai(HostInterface):
         self.tasks: Queue[str] = Queue()  # for queueing, stores guid only
         self.last_task_guid = None
         self._task_lock: RLock = RLock()
+        # GUID -> pending refetch Future. Prevents duplicate queueing when a
+        # bulk refetch overlaps a single-task refetch or another batch.
+        self._refetch_futures: dict[str, Any] = {}
+        self._refetch_lock: RLock = RLock()
         # Only currently-executing tasks live in memory (bounded by
         # async_task_concurrency). All other tasks live in SQLite and are
         # hydrated on demand. The DB is the single source of truth.
@@ -455,6 +459,98 @@ class xeHentai(HostInterface):
         else:
             session_store.save_task_from_active(task)
         return ERR_NO_ERROR, ""
+
+    def refetch_task_meta_async(self, guid: str, *, priority: int = 20) -> int:
+        """Queue a metadata refetch without blocking the API request.
+
+        The actual page fetch runs on the shared meta queue, so bulk refetches
+        use the same page pacing and IP-ban gate as GET_META and subscription
+        checks. The task is hydrated and updated only when the fetch completes.
+        """
+        row = session_store.get_task_row(guid)
+        if row is None:
+            return ERR_TASK_NOT_FOUND
+
+        active = self._active_tasks.get(guid)
+        cur_state = (
+            active.state
+            if active is not None
+            else int(row.get("phase_state", TASK_STATE_WAITING))
+        )
+        if TASK_STATE_PAUSED < cur_state < TASK_STATE_FINISHED:
+            return ERR_TASK_BUSY
+
+        url = str(row.get("url", "") or "")
+        if not url:
+            return ERR_TASK_REFETCH_FAILED
+
+        with self._refetch_lock:
+            if guid in self._refetch_futures:
+                return ERR_NO_ERROR
+            future = self.meta_tasks.fetch(
+                MetaRequest(
+                    url=url,
+                    retry=self.config.get("page_retry", 3),
+                    timeout=self.config.get("page_timeout", 10),
+                    priority=priority,
+                    logger_prefix="refetch-%s" % guid,
+                    key="refetch:%s" % guid,
+                )
+            )
+            self._refetch_futures[guid] = future
+
+        future.add_done_callback(
+            lambda fut: self._on_refetch_meta_done(guid, fut)
+        )
+        return ERR_NO_ERROR
+
+    def _on_refetch_meta_done(self, guid: str, future) -> None:
+        """Apply a queued refetch result on the meta worker thread."""
+        try:
+            if future.cancelled():
+                return
+            try:
+                data = future.result()
+            except Exception as ex:
+                self.logger.warning(
+                    "refetch meta failed for task %s: %s" % (guid, ex)
+                )
+                return
+
+            row = session_store.get_task_row(guid)
+            if row is None:
+                return
+            active = self._active_tasks.get(guid)
+            cur_state = (
+                active.state
+                if active is not None
+                else int(row.get("phase_state", TASK_STATE_WAITING))
+            )
+            if TASK_STATE_PAUSED < cur_state < TASK_STATE_FINISHED:
+                # The task started running while the page fetch was queued.
+                # Its stage owns task.meta now, so leave it alone.
+                return
+
+            cold = active is None
+            task = active if active is not None else self._hydrate_task(guid)
+            if task is None:
+                return
+
+            try:
+                task.update_meta(data.meta)
+                if cold:
+                    self._dehydrate_task(guid)
+                else:
+                    session_store.save_task_from_active(task)
+            except Exception:
+                self.logger.warning(
+                    "failed to apply refetched meta for task %s:\n%s"
+                    % (guid, traceback.format_exc())
+                )
+        finally:
+            with self._refetch_lock:
+                if self._refetch_futures.get(guid) is future:
+                    self._refetch_futures.pop(guid, None)
 
     def _task_loop(self):
         self._task_control.run()

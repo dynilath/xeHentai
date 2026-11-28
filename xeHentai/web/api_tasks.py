@@ -11,6 +11,8 @@ from .models import (
     TaskBulkRequest,
     TaskListParams,
     TaskRetryRequest,
+    TaskRefetchMetaRequest,
+    TaskRefetchMetaResponse,
     TaskItemResponse,
     TaskDetailResponse,
     ImageInfo,
@@ -161,6 +163,50 @@ async def retry_tasks(body: TaskRetryRequest, request: Request):
     if ret != 0:
         raise HTTPException(status_code=400, detail=f"Retry failed (code={ret})")
     return SuccessResponse(message="Tasks retried")
+
+
+@router.post(
+    "/refetch_meta",
+    response_model=TaskRefetchMetaResponse,
+    status_code=202,
+)
+async def refetch_tasks_meta(body: TaskRefetchMetaRequest, request: Request):
+    """Queue metadata refetches for up to 1000 tasks.
+
+    The actual page fetches run on the shared meta queue, so this endpoint
+    returns immediately and respects the global page rate limit / IP-ban gate.
+    """
+    xeH = request.app.state.xeH
+    guids = list(dict.fromkeys(body.guids))
+
+    def _queue() -> dict:
+        queued = 0
+        not_found = []
+        busy = []
+        failed = []
+        for guid in guids:
+            ret = xeH.refetch_task_meta_async(guid)
+            if ret == 0:
+                queued += 1
+            elif ret == ERR_TASK_NOT_FOUND:
+                not_found.append(guid)
+            elif ret == ERR_TASK_BUSY:
+                busy.append(guid)
+            else:
+                failed.append(guid)
+        return {
+            "queued": queued,
+            "not_found": not_found,
+            "busy": busy,
+            "failed": failed,
+        }
+
+    result = await run_in_threadpool(_queue)
+    return TaskRefetchMetaResponse(
+        message="Queued %d of %d metadata refetches"
+        % (result["queued"], len(guids)),
+        **result,
+    )
 
 
 @router.get("/{guid}", response_model=TaskDetailResponse)
