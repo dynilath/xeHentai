@@ -9,7 +9,7 @@ What it does
 ------------
 1. Walk every task payload in ``h.tasks.db``.
 2. Set ``meta.metaVersion`` to ``CURRENT_META_VERSION`` when the task already
-   has the newer gallery fields (Posted/Language/Parent/rating).
+   has the newer gallery fields (Posted/Language/Category/Parent/rating).
 3. Rewrite existing zip comments to the new header
    ``xeHentai Archiver dy-fork``; for complete DB tasks it also merges the
    newer gallery fields into the comment JSON.
@@ -52,6 +52,7 @@ from xeHentai.util import legalpath
 META_FIELDS = (
     "posted",
     "language",
+    "category",
     "parent",
     "rating_count",
     "rating_average",
@@ -67,6 +68,8 @@ def _missing_meta_fields(meta: Dict[str, Any]) -> List[str]:
         missing.append("posted")
     if "language" not in missing and not meta.get("language"):
         missing.append("language")
+    if "category" not in missing and not meta.get("category"):
+        missing.append("category")
     return missing
 
 
@@ -158,6 +161,7 @@ def _archive_updates(meta: Dict[str, Any], version: int) -> Dict[str, Any]:
         "posted": posted,
         "language": str(meta.get("language", "") or ""),
         "language_translated": bool(meta.get("language_translated", False)),
+        "category": str(meta.get("category", "") or ""),
         "parent": parent,
         "rating_count": rating_count,
         "rating_average": rating_average,

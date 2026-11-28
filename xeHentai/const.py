@@ -36,7 +36,7 @@ DEVELOPMENT = True
 
 # Independent version for the gallery metadata schema stored in task payloads
 # and archive comments. Bump this when meta fields change.
-CURRENT_META_VERSION = 1
+CURRENT_META_VERSION = 2
 ARCHIVE_HEADER = "xeHentai Archiver dy-fork"
 
 SCRIPT_NAME = "xeHentai"

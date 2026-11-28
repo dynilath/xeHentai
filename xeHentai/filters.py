@@ -122,6 +122,18 @@ def _parse_gdd_fields(text: str) -> Dict[str, Any]:
     return fields
 
 
+def _parse_category(text: str) -> str:
+    """Parse the gallery category shown in the ``#gdc`` block."""
+    match = re.search(
+        r'<div id="gdc">.*?<div[^>]*>(.*?)</div>',
+        text or "",
+        re.DOTALL | re.IGNORECASE,
+    )
+    if not match:
+        return ""
+    return _plain_gdd_text(match.group(1))
+
+
 def _parse_rating_fields(text: str) -> Dict[str, Any]:
     """Parse the gallery rating block into count and average."""
     count = 0
@@ -186,6 +198,7 @@ def flt_metadata(r: HttpRequestResult) -> Dict[str, Any]:
         )
         meta["finished"] = 0
         meta["tags"] = re.findall("toggle_tagmenu\\([^)']+'([^']+)'", r.response.text)
+        meta["category"] = _parse_category(r.response.text)
         meta.update(_parse_gdd_fields(r.response.text))
         meta.update(_parse_rating_fields(r.response.text))
         meta["metaVersion"] = CURRENT_META_VERSION

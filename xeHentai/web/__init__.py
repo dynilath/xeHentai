@@ -669,6 +669,7 @@ def create_app(xeH: HostProtocol) -> FastAPI:
                 "language_translated": (
                     task.meta.language_translated if task.meta else False
                 ),
+                "category": task.meta.category if task.meta else "",
                 "parent": parent_info,
                 "rating_count": task.meta.rating_count if task.meta else 0,
                 "rating_average": (

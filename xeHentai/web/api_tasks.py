@@ -236,6 +236,7 @@ async def get_task(guid: str, request: Request):
             language_translated=(
                 task.meta.language_translated if task.meta else False
             ),
+            category=task.meta.category if task.meta else "",
             parent=task.meta.parent if task.meta else None,
             rating_count=task.meta.rating_count if task.meta else 0,
             rating_average=task.meta.rating_average if task.meta else None,

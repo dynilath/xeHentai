@@ -259,6 +259,20 @@ def _ensure_schema(db_path: str = TASKS_DB_FILE) -> None:
             FROM task_tags
             WHERE INSTR(tag, ':') > 0
               AND LTRIM(SUBSTR(tag, INSTR(tag, ':') + 1)) != ''
+              AND tag NOT LIKE 'category:%'
+            '''
+        )
+
+        # Gallery category is searchable as the synthetic tag
+        # ``category:<lowercase value>``.  Backfill it for existing payloads.
+        conn.execute(
+            '''
+            INSERT OR IGNORE INTO task_tags (guid, tag)
+            SELECT guid,
+                   'category:' || LOWER(TRIM(json_extract(payload, '$.meta.category')))
+            FROM tasks
+            WHERE json_extract(payload, '$.meta.category') IS NOT NULL
+              AND TRIM(json_extract(payload, '$.meta.category')) != ''
             '''
         )
 
@@ -313,6 +327,13 @@ def _sync_task_tags(conn: sqlite3.Connection, guid: str, payload: Dict[str, Any]
             conn.executemany(
                 'INSERT OR IGNORE INTO task_tags (guid, tag) VALUES (?, ?)',
                 rows,
+            )
+
+        category = str(meta.get('category', '') or '').strip()
+        if category:
+            conn.execute(
+                'INSERT OR IGNORE INTO task_tags (guid, tag) VALUES (?, ?)',
+                (str(guid), 'category:%s' % category.lower()),
             )
 
 
@@ -542,6 +563,8 @@ def _parse_search_query(q: str) -> Tuple[List[str], List[Tuple[str, str]]]:
     - Quoted terms (``"..."``) are ALWAYS free-text, even if they contain ':'.
       Quotes serve as both grouping (multi-word terms stay together) and
       literal-text marker for ':'.
+    - A quoted value after a namespace prefix (``category:"Game CG"``) is
+      treated as one structured filter value.
     - All other terms (CJK text, bare words) become free-text terms matched
       against the FTS title index AND via exact tag value lookup.
     - A bare ``namespace:`` (no value after ':') yields a prefix filter.
@@ -576,6 +599,12 @@ def _parse_search_query(q: str) -> Tuple[List[str], List[Tuple[str, str]]]:
                 j += 1
             term = q[i:j]
             i = j
+            # Allow quoted values after a namespace prefix, e.g.
+            # category:"Game CG" or translation:"chinese text".
+            if j < len(q) and q[j] == '"' and ':' in term:
+                k = q.index('"', j + 1) if '"' in q[j + 1:] else len(q)
+                term += q[j + 1:k]
+                i = k + 1
             if term:
                 raw_terms.append((term, False))
 
@@ -652,9 +681,11 @@ def query_tasks(
       - gid/url: exact match.
       - q:      space-separated search terms; ALL must match.  Terms containing
                 ':' are treated as ``namespace:value`` tag filters (exact or
-                prefix match via the task_tags index).  All other terms are
-                free-text: matched against title via FTS5 trigram AND against
-                tag bare values via exact index lookup.
+                prefix match via the task_tags index).  The ``category``
+                namespace is matched case-insensitively against the gallery
+                category.  All other terms are free-text: matched against
+                title via FTS5 trigram AND against tag bare values via exact
+                index lookup.
 
     Returns (total_count, [light_dict, ...]). The returned dicts never include
     the payload, even when ``tags`` filtering read it internally.
@@ -677,6 +708,12 @@ def query_tasks(
         # OR-match tasks that carry any of the requested tags.
         # Tags are normalized into the task_tags table (indexed by tag).
         normalized_tags = [str(t) for t in tags if t]
+        normalized_tags = [
+            'category:' + t.split(':', 1)[1].lower()
+            if t.lower().startswith('category:') and ':' in t
+            else t
+            for t in normalized_tags
+        ]
         if normalized_tags:
             tag_placeholders = ', '.join('?' for _ in normalized_tags)
             where.append(
@@ -704,6 +741,19 @@ def query_tasks(
             params.extend([fts_query, term])
         # --- Path B: structured namespace:value tag filters ---
         for ns, val in tag_filters:
+            if ns.lower() == 'category':
+                val = val.lower()
+                if val:
+                    where.append(
+                        'EXISTS (SELECT 1 FROM task_tags WHERE guid = tasks.guid AND tag = ?)'
+                    )
+                    params.append('category:%s' % val)
+                else:
+                    where.append(
+                        'EXISTS (SELECT 1 FROM task_tags WHERE guid = tasks.guid AND tag LIKE ?)'
+                    )
+                    params.append('category:%')
+                continue
             if val:
                 # Exact match: tag = 'namespace:value'
                 where.append(

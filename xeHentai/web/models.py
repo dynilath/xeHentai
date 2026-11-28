@@ -97,6 +97,7 @@ class TaskDetailResponse(BaseModel):
     posted: Optional[datetime] = None
     language: str = ""
     language_translated: bool = False
+    category: str = ""
     parent: Optional[Dict[str, Any]] = None
     rating_count: int = 0
     rating_average: Optional[float] = None

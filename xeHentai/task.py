@@ -44,6 +44,7 @@ class GalleryMeta:
     posted: Optional[datetime] = None
     language: str = ""
     language_translated: bool = False
+    category: str = ""
     parent: Optional[Dict[str, Any]] = None
     rating_count: int = 0
     rating_average: Optional[float] = None
@@ -72,6 +73,7 @@ class GalleryMeta:
             "posted": self.posted.isoformat(sep=" ") if self.posted else None,
             "language": self.language,
             "language_translated": self.language_translated,
+            "category": self.category,
             "parent": dict(self.parent) if self.parent else None,
             "rating_count": self.rating_count,
             "rating_average": self.rating_average,
@@ -108,6 +110,7 @@ class GalleryMeta:
         self.language_translated = bool(
             data.get("language_translated", self.language_translated)
         )
+        self.category = str(data.get("category", self.category) or "")
         parent = data.get("parent", self.parent)
         self.parent = dict(parent) if isinstance(parent, dict) else None
         self.rating_count = int(data.get("rating_count", self.rating_count) or 0)
@@ -143,6 +146,7 @@ class GalleryMeta:
             "posted",
             "language",
             "language_translated",
+            "category",
             "parent",
             "rating_count",
             "rating_average",
@@ -176,6 +180,7 @@ class ArchiveMeta:
     posted: Optional[str] = None
     language: str = ""
     language_translated: bool = False
+    category: str = ""
     parent: Optional[Dict[str, Any]] = None
     rating_count: int = 0
     rating_average: Optional[float] = None
@@ -225,6 +230,7 @@ class ArchiveMeta:
                 language_translated=bool(
                     data.get("language_translated", False)
                 ),
+                category=str(data.get("category", "") or ""),
                 parent=parent,
                 rating_count=int(data.get("rating_count", 0) or 0),
                 rating_average=rating_average,
@@ -585,6 +591,7 @@ class Task(object):
             ),
             language=self.meta.language,
             language_translated=self.meta.language_translated,
+            category=self.meta.category,
             parent=dict(self.meta.parent) if self.meta.parent else None,
             rating_count=self.meta.rating_count,
             rating_average=self.meta.rating_average,
