@@ -106,9 +106,28 @@ class PerformanceConfig(BaseModel):
 class LoggingConfig(BaseModel):
     """Logging settings."""
 
-    path: str = Field(default="eh.log", description="Log file path")
+    path: str = Field(
+        default="eh.log",
+        description=(
+            "Log file path; strftime time fields are expanded, e.g. "
+            "log/eh-%Y%m%d.log writes one file per day"
+        ),
+    )
     level_console: str = Field(default="DEBUG", description="Console log level (DEBUG/INFO/WARNING/ERROR/CRITICAL)")
     level_file: str = Field(default="DEBUG", description="File log level (DEBUG/INFO/WARNING/ERROR/CRITICAL)")
+
+    @field_validator("path", mode="before")
+    @classmethod
+    def _check_path_template(cls, value):
+        """Reject templates the platform's strftime cannot render.
+
+        Imported lazily so importing the schema stays free of logging setup.
+        """
+        from .util.logger import validate_log_path_template
+
+        if value is None:
+            value = "eh.log"
+        return validate_log_path_template(value)
 
 
 class SubscriptionConfig(BaseModel):

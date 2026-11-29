@@ -32,6 +32,7 @@ performance:
 # --- {%logging_section%} ---
 logging:
   path: eh.log               # {%log_path%}
+  # {%log_path_hint%}
   level_console: INFO        # {%log_level_console%}
   level_file: INFO           # {%log_level_file%}
 

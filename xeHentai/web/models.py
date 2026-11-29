@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 # ── Task ────────────────────────────────────────────────────────────────────
@@ -130,6 +130,7 @@ class ConfigResponse(BaseModel):
     page_timeout: int = 10
     download_retry: int = 5
     download_timeout: int = 8
+    log_path: str = "eh.log"
     log_level_console: str = "DEBUG"
     log_level_file: str = "DEBUG"
     delete_task_files: bool = False
@@ -153,12 +154,23 @@ class ConfigUpdateRequest(BaseModel):
     page_timeout: Optional[int] = None
     download_retry: Optional[int] = None
     download_timeout: Optional[int] = None
+    log_path: Optional[str] = None
     log_level_console: Optional[str] = None
     log_level_file: Optional[str] = None
     delete_task_files: Optional[bool] = None
     subscription_enabled: Optional[bool] = None
     subscription_check_interval: Optional[float] = Field(None, ge=0.1)
     subscription_check_pacing: Optional[float] = Field(None, ge=0)
+
+    @field_validator("log_path")
+    @classmethod
+    def _check_log_path_template(cls, value):
+        """Validate strftime directives so a bad template is a 422, not a 500."""
+        if value is None:
+            return None
+        from ..util.logger import validate_log_path_template
+
+        return validate_log_path_template(value)
 
 
 # ── Subscriptions ───────────────────────────────────────────────────────────
