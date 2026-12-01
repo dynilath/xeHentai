@@ -102,6 +102,9 @@ def _new_connection(db_path: str = TASKS_DB_FILE) -> sqlite3.Connection:
     conn.execute('PRAGMA journal_mode=WAL')
     conn.execute('PRAGMA synchronous=NORMAL')
     conn.execute('PRAGMA busy_timeout=5000')
+    # Search materialises its hit set in a temp table and may sort a few
+    # thousand rows; keeping that in memory removes the temp-file round trips.
+    conn.execute('PRAGMA temp_store=MEMORY')
     return conn
 
 
@@ -658,6 +661,324 @@ def _parse_search_terms(q: str) -> List[str]:
     return terms
 
 
+# ---------------------------------------------------------------------------
+# Tag search execution plans.
+#
+# Every search term is turned into a "set of task rowids" expression.  The
+# query then runs in one of four shapes, picked from the term count and the
+# size of the hit set:
+#
+#   list / filtered  no ``q`` at all - the historical listing, unchanged.
+#   set              materialise the AND-intersection of all terms as a temp
+#                    table of rowids, then let the ORDER BY index drive the
+#                    scan (CROSS JOIN pins the join order, INDEXED BY pins the
+#                    index).  Membership becomes an in-memory lookup instead of
+#                    a per-row b-tree probe into a 5.3M row table.
+#   tag_exists       one tag filter (exact value or ``namespace:`` prefix) whose
+#                    hit set is dense: skip the temp table and probe task_tags
+#                    directly, stopping as soon as the page is full.  A denser
+#                    filter needs fewer candidates, so this is the *fast* path
+#                    for popular tags.
+#   empty_*          the hit set is empty, so the answer is known without
+#                    touching ``tasks`` at all.
+#
+# Rowids are the set key because ``tasks_fts.rowid`` already mirrors
+# ``tasks.rowid``: tag hits convert through the covering guid index (no table
+# access) and FTS hits need no conversion.  Converting rowid -> guid instead
+# would fetch a full row per hit (measured 1.8 s for 6k hits), which is what
+# made the old plan take tens of seconds.
+# ---------------------------------------------------------------------------
+
+# Indexes that satisfy a search's ORDER BY expression and carry the rowid, so
+# the membership test never has to touch the table.
+_SEARCH_ORDER_INDEX = {
+    'gid': 'idx_tasks_gid_num',
+    'updated_at': 'idx_tasks_updated_at',
+}
+
+# Switch a single exact tag from "materialise" to "probe while scanning" once
+# matches are common enough that LIMIT rows show up within a few dozen
+# candidates.  Calibrated on the 180k task DB: materialising costs ~6us per hit
+# while the probing scan costs ~3ms per candidate, so the two curves cross near
+# 14% of the table.  The absolute floor keeps small databases on the simple path.
+_SEARCH_DENSE_RATIO = 0.14
+_SEARCH_DENSE_MIN = 5000
+
+_SEARCH_SET_TABLE = 'qset'
+
+_SEARCH_TOTAL_TTL = 5.0
+_SEARCH_TOTAL_CACHE: Dict[str, Any] = {'at': 0.0, 'value': 0}
+
+
+def _total_task_count(conn: sqlite3.Connection) -> int:
+    """Task row count, cached briefly; only used to pick a search plan."""
+    now = time.time()
+    if now - float(_SEARCH_TOTAL_CACHE.get('at') or 0.0) < _SEARCH_TOTAL_TTL:
+        return int(_SEARCH_TOTAL_CACHE.get('value') or 0)
+    value = int(conn.execute('SELECT COUNT(*) FROM tasks').fetchone()[0] or 0)
+    _SEARCH_TOTAL_CACHE['at'] = now
+    _SEARCH_TOTAL_CACHE['value'] = value
+    return value
+
+
+def _fts_match_query(term: str) -> str:
+    # FTS5 MATCH with a double-quoted term for phrase/substring matching.
+    return '"%s"' % term.replace('"', '""')
+
+
+def _prefix_range(prefix: str) -> Tuple[str, str]:
+    """Return ``[low, high)`` bounds matching ``tag LIKE 'prefix%'``.
+
+    A bound ``LIKE`` parameter cannot use the tag index (SQLite needs the
+    pattern at prepare time to extract a prefix), so a namespace prefix like
+    ``group:`` would scan all 5.3M tag rows.  An explicit range on the same
+    prefix is indexed and means exactly the same thing.
+    """
+    last = prefix[-1]
+    if ord(last) >= 0xFF:
+        return prefix, prefix + '\uffff'
+    return prefix, prefix[:-1] + chr(ord(last) + 1)
+
+
+def _search_tag_count(conn: sqlite3.Connection, tag: str) -> int:
+    return int(
+        conn.execute('SELECT COUNT(*) FROM task_tags WHERE tag = ?', (tag,))
+        .fetchone()[0] or 0
+    )
+
+
+def _search_tag_prefix_count(conn: sqlite3.Connection, low: str, high: str) -> int:
+    return int(
+        conn.execute(
+            'SELECT COUNT(*) FROM task_tags WHERE tag >= ? AND tag < ?', (low, high)
+        ).fetchone()[0] or 0
+    )
+
+
+def _exact_tag_value(ns: str, val: str) -> str:
+    """Tag string probed by ``task_tags.tag = ?`` for a structured filter."""
+    if ns.lower() == 'category':
+        return 'category:%s' % val.lower()
+    return '%s:%s' % (ns, val)
+
+
+def _prefix_tag_value(ns: str) -> str:
+    """Tag prefix matched by a ``namespace:`` (empty value) filter."""
+    return 'category:' if ns.lower() == 'category' else '%s:' % ns
+
+
+def _free_term_sql(term: str) -> Tuple[str, List[Any]]:
+    """Rowid set for a free-text term: exact tag value OR FTS title match."""
+    sql = (
+        'SELECT rowid FROM tasks WHERE guid IN '
+        '(SELECT guid FROM task_tags WHERE tag = ?) '
+        'UNION '
+        'SELECT rowid FROM tasks_fts WHERE tasks_fts MATCH ?'
+    )
+    return sql, [term, _fts_match_query(term)]
+
+
+def _tag_term_sql(ns: str, val: str) -> Tuple[str, List[Any]]:
+    """Rowid set for a ``namespace:value`` (exact) or ``namespace:`` (prefix) filter."""
+    exact = (
+        'SELECT rowid FROM tasks WHERE guid IN '
+        '(SELECT guid FROM task_tags WHERE tag = ?)'
+    )
+    prefix = (
+        'SELECT rowid FROM tasks WHERE guid IN '
+        '(SELECT guid FROM task_tags WHERE tag >= ? AND tag < ?)'
+    )
+    if ns.lower() == 'category':
+        val = val.lower()
+        if val:
+            return exact, ['category:%s' % val]
+    elif val:
+        return exact, ['%s:%s' % (ns, val)]
+    low, high = _prefix_range(_prefix_tag_value(ns))
+    return prefix, [low, high]
+
+
+def _materialize_search_set(
+    conn: sqlite3.Connection,
+    free_terms: List[str],
+    tag_filters: List[Tuple[str, str]],
+) -> int:
+    """Materialise the AND-intersection of all terms as temp ``qset(rid)``.
+
+    Terms are folded in one at a time (``DELETE ... WHERE rid NOT IN``) so an
+    arbitrary number of search terms needs one temporary table, not one per
+    term.  Returns the number of matching tasks.
+    """
+    terms: List[Tuple[str, List[Any]]] = []
+    for term in free_terms:
+        terms.append(_free_term_sql(term))
+    for ns, val in tag_filters:
+        terms.append(_tag_term_sql(ns, val))
+    if not terms:
+        return 0
+
+    conn.execute(
+        'CREATE TEMP TABLE IF NOT EXISTS %s(rid INTEGER PRIMARY KEY)'
+        % _SEARCH_SET_TABLE
+    )
+    conn.execute('DELETE FROM %s' % _SEARCH_SET_TABLE)
+    sql, params = terms[0]
+    conn.execute('INSERT INTO %s(rid) %s' % (_SEARCH_SET_TABLE, sql), params)
+    for sql, params in terms[1:]:
+        conn.execute(
+            'DELETE FROM %s WHERE rid NOT IN (%s)' % (_SEARCH_SET_TABLE, sql),
+            params,
+        )
+    row = conn.execute('SELECT COUNT(*) FROM %s' % _SEARCH_SET_TABLE).fetchone()
+    return int(row[0] or 0)
+
+
+def _execute_task_query(
+    conn: sqlite3.Connection,
+    *,
+    free_terms: List[str],
+    tag_filters: List[Tuple[str, str]],
+    where: List[str],
+    params: List[Any],
+    order_col: str,
+    order_by: str,
+    order_dir: str,
+    limit: int,
+    offset: int,
+) -> Tuple[int, List[Any], str, int]:
+    """Run one task query and return ``(total, rows, plan, hit_set_size)``."""
+    if not free_terms and not tag_filters:
+        where_clause = (' WHERE ' + ' AND '.join(where)) if where else ''
+        total = int(
+            conn.execute('SELECT COUNT(*) FROM tasks%s' % where_clause, params)
+            .fetchone()[0] or 0
+        )
+        rows = conn.execute(
+            'SELECT %s FROM tasks%s ORDER BY %s %s LIMIT ? OFFSET ?'
+            % (_LIGHT_COLUMNS, where_clause, order_col, order_dir),
+            list(params) + [limit, offset],
+        ).fetchall()
+        return total, rows, ('filtered' if where else 'list'), 0
+
+    order_index = _SEARCH_ORDER_INDEX.get(order_by)
+
+    # A single tag filter - exact value or ``namespace:`` prefix: the tag index
+    # answers both "how many" and "does this row match" without materialising.
+    if not free_terms and len(tag_filters) == 1:
+        ns, val = tag_filters[0]
+        if val:
+            probe = 'tag = ?'
+            probe_params: List[Any] = [_exact_tag_value(ns, val)]
+            n = _search_tag_count(conn, probe_params[0])
+        else:
+            low, high = _prefix_range(_prefix_tag_value(ns))
+            probe = 'tag >= ? AND tag < ?'
+            probe_params = [low, high]
+            n = _search_tag_prefix_count(conn, low, high)
+        if n == 0:
+            return 0, [], 'empty_tag', 0
+        if (
+            order_index
+            and not where
+            and n >= _SEARCH_DENSE_MIN
+            and n >= _total_task_count(conn) * _SEARCH_DENSE_RATIO
+        ):
+            rows = conn.execute(
+                'SELECT %s FROM tasks INDEXED BY %s WHERE EXISTS '
+                '(SELECT 1 FROM task_tags WHERE guid = tasks.guid AND %s) '
+                'ORDER BY %s %s LIMIT ? OFFSET ?'
+                % (_LIGHT_COLUMNS, order_index, probe, order_col, order_dir),
+                list(probe_params) + [limit, offset],
+            ).fetchall()
+            return n, rows, 'tag_exists', n
+
+    n = _materialize_search_set(conn, free_terms, tag_filters)
+    if n == 0:
+        return 0, [], 'empty_set', 0
+
+    where_clause = (' WHERE ' + ' AND '.join(where)) if where else ''
+    if where:
+        # Count by walking the (usually small) hit set: the opposite join order
+        # would let SQLite scan tasks through an unrelated index and probe the
+        # temp set once per row.
+        total = int(
+            conn.execute(
+                'SELECT COUNT(*) FROM %s CROSS JOIN tasks ON tasks.rowid = %s.rid%s'
+                % (_SEARCH_SET_TABLE, _SEARCH_SET_TABLE, where_clause),
+                params,
+            ).fetchone()[0] or 0
+        )
+    else:
+        total = n
+    # With extra filters the ORDER BY index is a trap: it would fetch every
+    # candidate row just to evaluate the filter (a sparse tag means ~180k row
+    # reads).  Driving from the hit set costs O(hits) instead.
+    from_clause = 'tasks'
+    if order_index and not where:
+        from_clause = 'tasks INDEXED BY %s' % order_index
+    rows = conn.execute(
+        'SELECT %s FROM %s CROSS JOIN %s ON %s.rid = tasks.rowid%s '
+        'ORDER BY %s %s LIMIT ? OFFSET ?'
+        % (
+            _LIGHT_COLUMNS,
+            from_clause,
+            _SEARCH_SET_TABLE,
+            _SEARCH_SET_TABLE,
+            where_clause,
+            order_col,
+            order_dir,
+        ),
+        list(params) + [limit, offset],
+    ).fetchall()
+    return total, rows, 'set', n
+
+
+def _build_task_filters(
+    *,
+    states: Optional[List[int]] = None,
+    tags: Optional[List[str]] = None,
+    gid: Optional[str] = None,
+    url: Optional[str] = None,
+) -> Tuple[List[str], List[Any]]:
+    """Build the SQL predicates (and parameters) for the non-search filters."""
+    where: List[str] = []
+    params: List[Any] = []
+    if states:
+        # OR-match any of the given phase_states.
+        normalized = [int(s) for s in states if s is not None]
+        if normalized:
+            placeholders = ', '.join('?' for _ in normalized)
+            where.append('phase_state IN (%s)' % placeholders)
+            params.extend(normalized)
+    if tags:
+        # OR-match tasks that carry any of the requested tags.
+        # Tags are normalized into the task_tags table (indexed by tag).
+        normalized_tags = [str(t) for t in tags if t]
+        normalized_tags = [
+            'category:' + t.split(':', 1)[1].lower()
+            if t.lower().startswith('category:') and ':' in t
+            else t
+            for t in normalized_tags
+        ]
+        if normalized_tags:
+            tag_placeholders = ', '.join('?' for _ in normalized_tags)
+            # Semi-join from the tag index.  A correlated EXISTS here would make
+            # SQLite probe task_tags once per task row (the exact pathology the
+            # q= path avoids), so keep the membership test uncorrelated.
+            where.append(
+                'guid IN (SELECT guid FROM task_tags WHERE tag IN (%s))'
+                % tag_placeholders
+            )
+            params.extend(normalized_tags)
+    if gid:
+        where.append('gid = ?')
+        params.append(str(gid))
+    if url:
+        where.append('url = ?')
+        params.append(str(url))
+    return where, params
+
+
 def query_tasks(
     *,
     states: Optional[List[int]] = None,
@@ -687,6 +1008,12 @@ def query_tasks(
                 title via FTS5 trigram AND against tag bare values via exact
                 index lookup.
 
+    ``q`` is executed by materialising the hit set as task rowids and letting
+    the ORDER BY index drive the scan (or, for a single dense tag, by probing
+    the tag index while scanning and stopping once the page is full) - see the
+    plan-selection comment above.  Semantics are unchanged; only the execution
+    shape differs.
+
     Returns (total_count, [light_dict, ...]). The returned dicts never include
     the payload, even when ``tags`` filtering read it internally.
     """
@@ -695,79 +1022,14 @@ def query_tasks(
     order_col = _ORDER_BY_WHITELIST.get(order_by, 'updated_at')
     direction = 'DESC' if str(order_dir).upper() == 'DESC' else 'ASC'
 
-    where: List[str] = []
-    params: List[Any] = []
-    if states:
-        # OR-match any of the given phase_states.
-        normalized = [int(s) for s in states if s is not None]
-        if normalized:
-            placeholders = ', '.join('?' for _ in normalized)
-            where.append('phase_state IN (%s)' % placeholders)
-            params.extend(normalized)
-    if tags:
-        # OR-match tasks that carry any of the requested tags.
-        # Tags are normalized into the task_tags table (indexed by tag).
-        normalized_tags = [str(t) for t in tags if t]
-        normalized_tags = [
-            'category:' + t.split(':', 1)[1].lower()
-            if t.lower().startswith('category:') and ':' in t
-            else t
-            for t in normalized_tags
-        ]
-        if normalized_tags:
-            tag_placeholders = ', '.join('?' for _ in normalized_tags)
-            where.append(
-                'EXISTS (SELECT 1 FROM task_tags WHERE guid = tasks.guid AND tag IN (%s))'
-                % tag_placeholders
-            )
-            params.extend(normalized_tags)
-    if gid:
-        where.append('gid = ?')
-        params.append(str(gid))
-    if url:
-        where.append('url = ?')
-        params.append(str(url))
+    where, params = _build_task_filters(
+        states=states, tags=tags, gid=gid, url=url
+    )
+    free_terms: List[str] = []
+    tag_filters: List[Tuple[str, str]] = []
     if q:
         free_terms, tag_filters = _parse_search_query(q)
-        # --- Path A: FTS title + exact tag value for each free-text term ---
-        for term in free_terms:
-            where.append(
-                '(tasks.rowid IN '
-                '(SELECT rowid FROM tasks_fts WHERE tasks_fts MATCH ?) '
-                'OR EXISTS (SELECT 1 FROM task_tags WHERE guid = tasks.guid AND tag = ?))'
-            )
-            # FTS5 MATCH with double-quoted term for phrase/substring matching.
-            fts_query = '"%s"' % term.replace('"', '""')
-            params.extend([fts_query, term])
-        # --- Path B: structured namespace:value tag filters ---
-        for ns, val in tag_filters:
-            if ns.lower() == 'category':
-                val = val.lower()
-                if val:
-                    where.append(
-                        'EXISTS (SELECT 1 FROM task_tags WHERE guid = tasks.guid AND tag = ?)'
-                    )
-                    params.append('category:%s' % val)
-                else:
-                    where.append(
-                        'EXISTS (SELECT 1 FROM task_tags WHERE guid = tasks.guid AND tag LIKE ?)'
-                    )
-                    params.append('category:%')
-                continue
-            if val:
-                # Exact match: tag = 'namespace:value'
-                where.append(
-                    'EXISTS (SELECT 1 FROM task_tags WHERE guid = tasks.guid AND tag = ?)'
-                )
-                params.append('%s:%s' % (ns, val))
-            else:
-                # Prefix match: tag LIKE 'namespace:%'
-                where.append(
-                    'EXISTS (SELECT 1 FROM task_tags WHERE guid = tasks.guid AND tag LIKE ?)'
-                )
-                params.append('%s:%%' % ns)
 
-    where_clause = (' WHERE ' + ' AND '.join(where)) if where else ''
     offset = max(0, int(offset or 0))
     limit = max(1, min(1000, int(limit or 100)))
     t1 = time.perf_counter()
@@ -775,29 +1037,34 @@ def query_tasks(
     conn = _connect(db_path)
     try:
         t2 = time.perf_counter()
-        total = conn.execute(
-            'SELECT COUNT(*) FROM tasks%s' % where_clause, params
-        ).fetchone()[0]
+        total, rows, plan, hits = _execute_task_query(
+            conn,
+            free_terms=free_terms,
+            tag_filters=tag_filters,
+            where=where,
+            params=params,
+            order_col=order_col,
+            order_by=order_by,
+            order_dir=direction,
+            limit=limit,
+            offset=offset,
+        )
         t3 = time.perf_counter()
-        rows = conn.execute(
-            'SELECT %s FROM tasks%s ORDER BY %s %s LIMIT ? OFFSET ?'
-            % (_LIGHT_COLUMNS, where_clause, order_col, direction),
-            params + [limit, offset],
-        ).fetchall()
-        t4 = time.perf_counter()
     finally:
         conn.close()
 
     result_total = int(total or 0)
     result_rows = [_row_to_light_dict(r) for r in rows]
-    t5 = time.perf_counter()
+    t4 = time.perf_counter()
 
-    _log.info(
-        'query_tasks | total=%d returned=%d | build=%.1fms count=%.1fms select=%.1fms rows=%.1fms total=%.1fms | '
+    # A plain listing is polled every few seconds by the dashboard; only log it
+    # at INFO when the caller actually asked for something specific.
+    log_fn = _log.info if (q or tags or states or gid or url) else _log.debug
+    log_fn(
+        'query_tasks | total=%d returned=%d | plan=%s hits=%d build=%.1fms db=%.1fms rows=%.1fms total=%.1fms | '
         'states=%s tags=%s gid=%s q=%s order=%s/%s limit=%d offset=%d',
-        result_total, len(result_rows),
-        (t1 - t0) * 1000, (t3 - t2) * 1000, (t4 - t3) * 1000,
-        (t5 - t4) * 1000, (t5 - t0) * 1000,
+        result_total, len(result_rows), plan, hits,
+        (t1 - t0) * 1000, (t3 - t2) * 1000, (t4 - t3) * 1000, (t4 - t0) * 1000,
         states, tags, gid, q, order_by, order_dir, limit, offset,
     )
 

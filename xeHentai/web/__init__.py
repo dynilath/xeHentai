@@ -15,6 +15,7 @@ from urllib.parse import quote
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect, Query
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from jinja2 import Environment, FileSystemLoader
 
 from xeHentai.const import TASK_STATE_FINISHED
@@ -302,7 +303,10 @@ def create_app(xeH: HostProtocol) -> FastAPI:
         parsed_states = _parse_states(states_str)
         if f_search:
             f_search = f_search.replace('$', '')
-        total, rows = session_store.query_tasks(
+        # The query is synchronous SQLite work; running it inline would stall
+        # the event loop (and the WebSocket) for the duration of a search.
+        total, rows = await run_in_threadpool(
+            session_store.query_tasks,
             states=parsed_states, gid=gid, q=f_search,
             offset=offset, limit=limit,
             order_by=order_by, order_dir=order_dir,

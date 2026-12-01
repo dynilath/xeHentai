@@ -95,7 +95,9 @@ async def list_tasks(
 
     from .. import session_store
 
-    total, rows = session_store.query_tasks(
+    # Same offload as the UI route: keep the event loop free while SQLite runs.
+    total, rows = await run_in_threadpool(
+        session_store.query_tasks,
         states=parsed_states,
         tags=parsed_tags,
         gid=gid,
