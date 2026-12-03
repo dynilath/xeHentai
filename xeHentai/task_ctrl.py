@@ -241,6 +241,7 @@ class TaskControl:
     ) -> Tuple[int, Dict[str, str]]:
         """Fetch fid_page_hash_map for a candidate archive that lacks it in comment metadata."""
         temp_fid_2_page_hash_map = {}
+        do_proxy_page = task.proxy_mode() in ("page", "both")
 
         def page_result(x: tuple[str, str, str]):
             matches = RE_GALLERY.findall(x[0])
@@ -254,7 +255,7 @@ class TaskControl:
                 candidate.url,
                 retry=task.config.get("page_retry"),
                 timeout=task.config.get("page_timeout"),
-                proxy=self._host.proxy,
+                proxy=self._host.proxy if do_proxy_page else None,
                 page_limiter=self.page_limiter,
             )
             meta = filters.flt_metadata(res)
@@ -275,7 +276,7 @@ class TaskControl:
                     "%s/?p=%d" % (candidate.url, page_num),
                     retry=task.config.get("page_retry"),
                     timeout=task.config.get("page_timeout"),
-                    proxy=self._host.proxy,
+                    proxy=self._host.proxy if do_proxy_page else None,
                     page_limiter=self.page_limiter,
                 )
 
@@ -354,7 +355,7 @@ class TaskControl:
                         url=task.url,
                         retry=task.config.get("page_retry", 3),
                         timeout=task.config.get("page_timeout", 10),
-                        use_proxy=True,
+                        use_proxy=task.proxy_mode() in ("page", "both"),
                         priority=0,
                         logger_prefix=task_guid,
                         key="task-meta:%s" % task_guid,
@@ -395,7 +396,7 @@ class TaskControl:
 
         page_count = 0
         try:
-            do_proxy_page = not task.config.get("proxy_image_only")
+            do_proxy_page = task.proxy_mode() in ("page", "both")
             awaitables: List[CoroutineType[Any, Any, HttpRequestResult]] = []
             for x in range(
                 1, int(math.ceil(1.0 * task.meta.total / task.meta.thumbnail_cnt))
@@ -541,7 +542,7 @@ class TaskControl:
             )
 
         try:
-            do_proxy_scan = not task.config.get("proxy_image_only")
+            do_proxy_scan = task.proxy_mode() in ("page", "both")
 
             def work():
                 return req.request(
@@ -577,9 +578,7 @@ class TaskControl:
         result = DownloadResult(img_url=img_url, reload_url=task.reload_map[img_url][0])
 
         try:
-            do_proxy_image = task.config.get("proxy_image_only") or task.config.get(
-                "proxy_image"
-            )
+            do_proxy_image = task.proxy_mode() in ("image", "both")
 
             def work():
                 res = req.request(

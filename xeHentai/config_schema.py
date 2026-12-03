@@ -7,7 +7,7 @@ existing code that accesses config as a flat dict (e.g. ``config["dir"]``).
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -43,22 +43,45 @@ class ProxyConfig(BaseModel):
         default="",
         description="Single proxy server URL (socks5/http), empty to disable",
     )
-    image: bool = Field(default=True, description="Use proxy for image downloads too")
-    image_only: bool = Field(default=False, description="Only proxy image downloads, not pages")
+    mode: Literal["image", "page", "both"] = Field(
+        default="both",
+        description="Proxy scope: image=images only, page=pages only, both=both",
+    )
 
     @model_validator(mode="before")
     @classmethod
-    def _migrate_legacy_servers(cls, data):
-        """Accept the old ``servers: [...]`` spelling from existing configs.
+    def _migrate_legacy_fields(cls, data):
+        """Migrate old ``image``/``image_only`` and ``servers`` spellings.
 
-        The pool has been removed, so only the first (and only) entry is
+        The pool has been removed, so only the first (and only) proxy entry is
         meaningful. Configs that still list multiple proxies are rejected so
         the running system can never silently rotate between them.
         """
-        if not isinstance(data, dict) or "servers" not in data:
+        if not isinstance(data, dict):
             return data
 
         data = dict(data)
+
+        # Old scope spelling:
+        #   image_only=true              -> image
+        #   image=true, image_only=false -> both
+        #   image=false                  -> page
+        if "mode" not in data:
+            image = data.pop("image", True)
+            image_only = data.pop("image_only", False)
+            if image_only:
+                data["mode"] = "image"
+            elif image:
+                data["mode"] = "both"
+            else:
+                data["mode"] = "page"
+        else:
+            data.pop("image", None)
+            data.pop("image_only", None)
+
+        if "servers" not in data:
+            return data
+
         legacy = data.pop("servers")
 
         # An explicitly configured singular value always wins.
@@ -167,8 +190,7 @@ class XeHentaiConfig(BaseModel):
         "download.delete_task_files": "delete_task_files",
         # proxy
         "proxy.server": "proxy",
-        "proxy.image": "proxy_image",
-        "proxy.image_only": "proxy_image_only",
+        "proxy.mode": "proxy_mode",
         # performance
         "performance.scan_thread_cnt": "scan_thread_cnt",
         "performance.download_thread_cnt": "download_thread_cnt",

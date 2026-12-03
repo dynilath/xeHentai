@@ -46,11 +46,12 @@ def make_ua():
     return ua
 
 def get_proxy_policy(cfg):
-    if cfg['proxy_image_only']:
+    mode = str(cfg.get('proxy_mode', 'both') or 'both').lower()
+    if mode == 'image':
         return RE_URL_IMAGE
-    if cfg['proxy_image']:
-        return RE_URL_ALL
-    return RE_URL_WEBPAGE
+    if mode == 'page':
+        return RE_URL_WEBPAGE
+    return RE_URL_ALL
 
 def parse_human_time(s):
     rt = 0

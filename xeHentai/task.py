@@ -624,6 +624,18 @@ class Task(object):
     def base_url(self):
         return re.findall(RESTR_SITE, self.url)[0]
 
+    def proxy_mode(self) -> str:
+        """Return the effective proxy scope for this task."""
+        mode = str(self.config.get("proxy_mode", "") or "").strip().lower()
+        if mode in ("image", "page", "both"):
+            return mode
+        # Backward compatibility for old task-local overrides.
+        if self.config.get("proxy_image_only"):
+            return "image"
+        if self.config.get("proxy_image") is False:
+            return "page"
+        return "both"
+
     def set_fid_done(self, fid: str):
         with self._cnt_lock:
             self._flist_done.add(int(fid))

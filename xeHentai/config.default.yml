@@ -15,8 +15,7 @@ download:
 # --- {%proxy_section%} ---
 proxy:
   server: ""                 # {%proxy_server%}
-  image: true                # {%proxy_image%}
-  image_only: false          # {%proxy_image_only%}
+  mode: both                 # {%proxy_mode%}
 
 # --- {%performance_section%} ---
 performance:

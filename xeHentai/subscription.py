@@ -104,6 +104,10 @@ class SubscriptionManager:
                     retry=self._host.config.get("page_retry", 3),
                     timeout=self._host.config.get("page_timeout", 10),
                     priority=priority,
+                    use_proxy=(
+                        self._host.config.get("proxy_mode", "both")
+                        in ("page", "both")
+                    ),
                     logger_prefix="sub-%d" % sub_id,
                     key="subscription:%d" % sub_id,
                 )

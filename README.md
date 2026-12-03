@@ -51,8 +51,7 @@ changed from the Web UI's Config page.
 | `download.jpn_title` | Prefer Japanese title | `true` |
 | `download.delete_task_files` | Delete files when deleting a task | `false` |
 | `proxy.server` | Single proxy server URL (empty to disable) | `""` |
-| `proxy.image` | Use proxy for image downloads too | `true` |
-| `proxy.image_only` | Only proxy images, not pages | `false` |
+| `proxy.mode` | Proxy scope: `both`, `page`, or `image` | `both` |
 | `performance.scan_thread_cnt` | Page-scan thread count | `1` |
 | `performance.download_thread_cnt` | Image-download thread count | `5` |
 | `performance.async_task_concurrency` | Max concurrent tasks | `1` |
@@ -74,9 +73,9 @@ proxy:
 ```
 
 The system no longer uses a proxy pool and only one proxy can be configured.
-Leave `proxy.server` empty to connect directly. By default the proxy is used
-for both pages and images. Set `proxy.image_only` to `true` to proxy only
-image downloads, or `proxy.image` to `false` to proxy only pages.
+Leave `proxy.server` empty to connect directly. `proxy.mode` controls the
+scope: `both` proxies pages and images, `page` proxies only page requests,
+and `image` proxies only image downloads.
 
 ## Web UI CSS
 

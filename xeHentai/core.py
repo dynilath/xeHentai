@@ -110,6 +110,7 @@ class xeHentai(HostInterface):
         "download_ori",
         "delete_task_files",
         "jpn_title",
+        "proxy_mode",
     )
 
     def __init__(self, config=None, log=None):
@@ -441,7 +442,11 @@ class xeHentai(HostInterface):
                 task.url,
                 retry=self.config.get("page_retry", 3),
                 timeout=self.config.get("page_timeout", 10),
-                proxy=self.proxy,
+                proxy=(
+                    self.proxy
+                    if task.proxy_mode() in ("page", "both")
+                    else None
+                ),
                 proxy_wait=False,
                 page_limiter=self._task_control.page_limiter,
             )
@@ -493,6 +498,8 @@ class xeHentai(HostInterface):
                     retry=self.config.get("page_retry", 3),
                     timeout=self.config.get("page_timeout", 10),
                     priority=priority,
+                    use_proxy=self.config.get("proxy_mode", "both")
+                    in ("page", "both"),
                     logger_prefix="refetch-%s" % guid,
                     key="refetch:%s" % guid,
                 )
@@ -906,6 +913,11 @@ class xeHentai(HostInterface):
             "POST",
             LOGIN_URL,
             data=logindata,
+            proxy=(
+                self.proxy
+                if self.config.get("proxy_mode", "both") in ("page", "both")
+                else None
+            ),
             page_limiter=self._task_control.page_limiter,
         )
 

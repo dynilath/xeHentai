@@ -47,8 +47,7 @@ python xeH.py
 | `download.jpn_title` | 优先使用日文标题 | `true` |
 | `download.delete_task_files` | 删除任务时同时删除文件 | `false` |
 | `proxy.server` | 单个代理服务器地址（留空则直连） | `""` |
-| `proxy.image` | 代理也用于图片下载 | `true` |
-| `proxy.image_only` | 仅代理图片，不代理页面 | `false` |
+| `proxy.mode` | 代理范围：`both`、`page` 或 `image` | `both` |
 | `performance.scan_thread_cnt` | 扫描页面线程数 | `1` |
 | `performance.download_thread_cnt` | 下载图片线程数 | `5` |
 | `performance.async_task_concurrency` | 最大同时任务数 | `1` |
@@ -66,9 +65,8 @@ proxy:
   server: "http://127.0.0.1:7890"
 ```
 
-`proxy.server` 留空表示直连。默认代理同时用于页面和图片。设置
-`proxy.image_only` 为 `true` 可仅代理图片下载，设置 `proxy.image` 为
-`false` 可仅代理页面。
+`proxy.server` 留空表示直连。`proxy.mode` 控制代理范围：`both` 同时代理
+页面和图片，`page` 仅代理页面请求，`image` 仅代理图片下载。
 
 ### Web UI 样式
 

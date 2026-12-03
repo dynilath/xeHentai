@@ -1,7 +1,7 @@
 """Pydantic models for xeHentai REST API request/response schemas."""
 
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -13,8 +13,7 @@ class TaskCreateRequest(BaseModel):
     delete_task_files: Optional[bool] = None
     jpn_title: Optional[bool] = None
     dir: Optional[str] = None
-    proxy_image_only: Optional[bool] = None
-    proxy_image: Optional[bool] = None
+    proxy_mode: Optional[Literal["image", "page", "both"]] = None
     scan_thread_cnt: Optional[int] = None
     download_thread_cnt: Optional[int] = None
     page_retry: Optional[int] = None
@@ -29,8 +28,7 @@ class TaskBulkRequest(BaseModel):
     delete_task_files: Optional[bool] = None
     jpn_title: Optional[bool] = None
     dir: Optional[str] = None
-    proxy_image_only: Optional[bool] = None
-    proxy_image: Optional[bool] = None
+    proxy_mode: Optional[Literal["image", "page", "both"]] = None
     scan_thread_cnt: Optional[int] = None
     download_thread_cnt: Optional[int] = None
     page_retry: Optional[int] = None
@@ -120,8 +118,7 @@ class ConfigResponse(BaseModel):
     download_ori: bool = False
     jpn_title: bool = True
     proxy: str = ""
-    proxy_image: bool = True
-    proxy_image_only: bool = False
+    proxy_mode: Literal["image", "page", "both"] = "both"
     scan_thread_cnt: int = 1
     download_thread_cnt: int = 5
     async_task_concurrency: int = 1
@@ -144,8 +141,7 @@ class ConfigUpdateRequest(BaseModel):
     download_ori: Optional[bool] = None
     jpn_title: Optional[bool] = None
     proxy: Optional[str] = None
-    proxy_image: Optional[bool] = None
-    proxy_image_only: Optional[bool] = None
+    proxy_mode: Optional[Literal["image", "page", "both"]] = None
     scan_thread_cnt: Optional[int] = None
     download_thread_cnt: Optional[int] = None
     async_task_concurrency: Optional[int] = None
