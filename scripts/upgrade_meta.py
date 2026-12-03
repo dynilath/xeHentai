@@ -37,6 +37,7 @@ import json
 import os
 import sqlite3
 import sys
+import time
 import zipfile
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
@@ -60,6 +61,80 @@ META_FIELDS = (
 DEFAULT_DB = "h.tasks.db"
 DEFAULT_CONFIG = "config.yml"
 DEFAULT_MISSING = "missing_meta_tasks.txt"
+
+
+def _format_eta(seconds: float) -> str:
+    seconds = max(0, int(seconds))
+    hours, rem = divmod(seconds, 3600)
+    minutes, secs = divmod(rem, 60)
+    if hours:
+        return "%dh %02dm" % (hours, minutes)
+    if minutes:
+        return "%dm %02ds" % (minutes, secs)
+    return "%ds" % secs
+
+
+class _Progress:
+    """Simple counter/ETA progress on stderr.
+
+    Uses a carriage-return bar on a TTY and periodic lines when output is
+    redirected. stderr keeps it separate from the final stdout summary and
+    zip error messages.
+    """
+
+    def __init__(self, total: int, stream=None):
+        self.total = max(0, int(total))
+        self.stream = stream or sys.stderr
+        self.tty = bool(getattr(self.stream, "isatty", lambda: False)())
+        self.interval = 1.0 if self.tty else 5.0
+        self.started = time.monotonic()
+        self.last_print = self.started
+        self.last_current = -1
+
+    def _line(self, current: int) -> str:
+        pct = (current * 100.0 / self.total) if self.total else 100.0
+        elapsed = max(time.monotonic() - self.started, 1e-9)
+        rate = current / elapsed
+        if current >= self.total:
+            eta = "0s"
+        elif rate > 0:
+            eta = _format_eta((self.total - current) / rate)
+        else:
+            eta = "?"
+        return (
+            "Progress: %d/%d (%.1f%%) | %.1f/s | ETA %s"
+            % (current, self.total, pct, rate, eta)
+        )
+
+    def update(self, current: int) -> None:
+        if self.total <= 0:
+            return
+        now = time.monotonic()
+        if (
+            current < self.total
+            and now - self.last_print < self.interval
+            and current % 1000 != 0
+        ):
+            return
+        self.last_print = now
+        line = self._line(current)
+        self.last_current = current
+        if self.tty:
+            print("\r" + line, end="", file=self.stream, flush=True)
+        else:
+            print(line, file=self.stream, flush=True)
+
+    def finish(self, current: int) -> None:
+        if self.total <= 0:
+            return
+        if self.last_current != current:
+            line = self._line(current)
+            if self.tty:
+                print("\r" + line, end="", file=self.stream, flush=True)
+            else:
+                print(line, file=self.stream, flush=True)
+        if self.tty:
+            print(file=self.stream)
 
 
 def _missing_meta_fields(meta: Dict[str, Any]) -> List[str]:
@@ -304,6 +379,13 @@ def main() -> int:
     print("Missing:  %s" % missing_path)
     print("Mode:     %s" % ("DRY RUN (pass --apply to write)" if dry_run else "APPLY"))
 
+    print("Counting tasks...", file=sys.stderr, flush=True)
+    total_tasks = int(conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0])
+    if limit:
+        total_tasks = min(total_tasks, limit)
+    progress = _Progress(total_tasks)
+    print("Total tasks to scan: %d" % total_tasks, file=sys.stderr, flush=True)
+
     last_rowid = 0
     stop = False
     seen_zips = set()
@@ -327,6 +409,7 @@ def main() -> int:
             for row in rows:
                 last_rowid = int(row["_rowid"])
                 stats["tasks"] += 1
+                progress.update(stats["tasks"])
 
                 guid = str(row["guid"] or "")
                 gid = str(row["gid"] or "")
@@ -422,6 +505,8 @@ def main() -> int:
 
         if not dry_run:
             conn.commit()
+
+    progress.finish(stats["tasks"])
 
     if args.scan_orphans and not args.skip_zips:
         for dirpath, _dirnames, filenames in os.walk(root):

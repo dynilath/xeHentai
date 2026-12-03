@@ -5,6 +5,11 @@
 Iterates over all tasks in the SQLite DB using a streaming cursor — never loads
 all payloads at once (safe for ~100K+ tasks).
 
+Archive lookup order: ``--base-dir``, the task payload's ``config.dir``, then
+``download.dir`` from ``config.yml`` next to the DB (or in the current
+directory). Older task payloads often have an empty config dict, so the
+config.yml fallback is important when running this script from the DB folder.
+
 Logic (per task):
   1. If the task has no ``newer_versions`` in its meta, skip.
   2. Find the latest version (largest gid) among ``newer_versions``.
@@ -25,6 +30,8 @@ import sqlite3
 import sys
 import time
 from typing import Any, Dict, List, Optional, Set, Tuple
+
+import yaml
 
 
 # ---------------------------------------------------------------------------
@@ -97,6 +104,37 @@ def _load_task_by_gid(db_path: str, gid: str) -> Optional[Dict[str, Any]]:
         return None
 
 
+def _load_download_dir(db_path: str) -> str:
+    """Find ``download.dir`` from config.yml next to the DB (or CWD)."""
+    db_dir = os.path.dirname(os.path.abspath(db_path))
+    candidates = [
+        os.path.join(db_dir, 'config.yml'),
+        os.path.join(os.getcwd(), 'config.yml'),
+    ]
+    seen = set()
+    for config_path in candidates:
+        config_path = os.path.abspath(config_path)
+        if config_path in seen or not os.path.isfile(config_path):
+            continue
+        seen.add(config_path)
+        try:
+            with open(config_path, 'r', encoding='utf-8-sig') as fh:
+                config = yaml.safe_load(fh) or {}
+        except (OSError, yaml.YAMLError):
+            continue
+        download = config.get('download') if isinstance(config, dict) else None
+        if not isinstance(download, dict):
+            continue
+        value = download.get('dir')
+        if not value:
+            continue
+        value = os.path.expanduser(str(value))
+        if not os.path.isabs(value):
+            value = os.path.join(os.path.dirname(config_path), value)
+        return os.path.abspath(value)
+    return ''
+
+
 # ---------------------------------------------------------------------------
 # Archive helpers (mirror xeHentai.task._get_gid_bucket_dir / _find_archive_by_gid)
 # ---------------------------------------------------------------------------
@@ -118,7 +156,7 @@ def _find_archive(config_dir: str, gid: str) -> Optional[str]:
     prefix = '%s - ' % gid
     try:
         for name in os.listdir(bucket):
-            if name.startswith(prefix) and name.endswith('.zip'):
+            if name.startswith(prefix) and name.lower().endswith('.zip'):
                 return os.path.join(bucket, name)
     except OSError:
         pass
@@ -141,12 +179,13 @@ def cleanup(
     db_path: str = 'h.tasks.db',
     dry_run: bool = False,
     base_dir: str = '',
+    fallback_dir: str = '',
 ) -> Dict[str, int]:
     """Run the version-cleanup pass. Returns summary counters.
 
     *base_dir* overrides ``config.dir`` from individual task payloads when
-    provided (useful when the payload field is empty or the dir structure has
-    moved).
+    provided. *fallback_dir* is used when both the payload and the explicit
+    value are empty (normally ``download.dir`` from config.yml).
     """
 
     # Snapshot of all gids currently in the DB (kept in sync as we delete).
@@ -159,6 +198,7 @@ def cleanup(
         'latest_not_found': 0,
         'cleaned_tasks': 0,
         'cleaned_zips': 0,
+        'skipped_no_dir': 0,
     }
 
     for guid, gid, payload_text in _iter_tasks_light(db_path):
@@ -208,7 +248,10 @@ def cleanup(
             if nv_gid and nv_gid != latest_gid:
                 older_gids.append(nv_gid)
 
-        # --- Determine config dir: explicit arg wins, then payload ---
+        # --- Determine config dir: explicit arg wins, then payload, then
+        # the download.dir fallback loaded from config.yml. Older payloads
+        # often have an empty config dict, which used to make zip cleanup a
+        # silent no-op.
         if base_dir:
             config_dir = base_dir
         else:
@@ -216,6 +259,8 @@ def cleanup(
             config_dir = ''
             if isinstance(config, dict):
                 config_dir = str(config.get('dir', '') or '')
+            if not config_dir:
+                config_dir = fallback_dir
 
         # --- Clean up each older version ---
         for older_gid in older_gids:
@@ -234,7 +279,7 @@ def cleanup(
             # to the current task's dir (they should be identical within a
             # family, but be safe).
             resolve_dir = config_dir
-            if older_gid != gid:
+            if older_gid != gid and not base_dir:
                 older_payload = _load_task_by_gid(db_path, older_gid)
                 if older_payload:
                     older_config = older_payload.get('config')
@@ -242,21 +287,38 @@ def cleanup(
                         od = str(older_config.get('dir', '') or '')
                         if od:
                             resolve_dir = od
+                    if not resolve_dir:
+                        resolve_dir = fallback_dir
+            if not resolve_dir:
+                print(
+                    '[WARN] no download directory for older gid=%s (%s); '
+                    'pass --base-dir to enable zip cleanup'
+                    % (older_gid, gid)
+                )
+                stats['skipped_no_dir'] += 1
+                continue
+            if not os.path.isdir(resolve_dir):
+                print(
+                    '[WARN] download directory does not exist for older '
+                    'gid=%s: %s; skipping task deletion'
+                    % (older_gid, resolve_dir)
+                )
+                stats['skipped_no_dir'] += 1
+                continue
 
             # Delete zip archive if present.
-            if resolve_dir:
-                zip_path = _find_archive(resolve_dir, older_gid)
-                if zip_path:
-                    if dry_run:
-                        print('[DRY-RUN] Would delete zip: %s' % zip_path)
-                    else:
-                        try:
-                            os.remove(zip_path)
-                            print('[DEL ZIP] %s' % zip_path)
-                            stats['cleaned_zips'] += 1
-                        except OSError as exc:
-                            print('[WARN] Cannot delete zip %s: %s' % (zip_path, exc))
-                            # Continue with task deletion even if zip removal fails.
+            zip_path = _find_archive(resolve_dir, older_gid)
+            if zip_path:
+                if dry_run:
+                    print('[DRY-RUN] Would delete zip: %s' % zip_path)
+                else:
+                    try:
+                        os.remove(zip_path)
+                        print('[DEL ZIP] %s' % zip_path)
+                        stats['cleaned_zips'] += 1
+                    except OSError as exc:
+                        print('[WARN] Cannot delete zip %s: %s' % (zip_path, exc))
+                        # Continue with task deletion even if zip removal fails.
 
             # Delete task row.
             if dry_run:
@@ -306,7 +368,8 @@ def main() -> None:
     )
     parser.add_argument(
         '--base-dir', default='',
-        help='Base download directory (overrides config.dir from payload).',
+        help='Base download directory (default: payload config.dir or '
+             'download.dir from config.yml next to the DB).',
     )
     parser.add_argument(
         '--dry-run', action='store_true',
@@ -320,12 +383,25 @@ def main() -> None:
         sys.exit(1)
 
     mode = 'DRY-RUN' if args.dry_run else 'LIVE'
+    base_dir = os.path.abspath(args.base_dir) if args.base_dir else ''
+    fallback_dir = base_dir or _load_download_dir(db_path)
     print('=== Gallery Version Cleanup (%s) ===' % mode)
     print('Database: %s' % os.path.abspath(db_path))
+    if fallback_dir:
+        print('Download: %s' % os.path.abspath(fallback_dir))
+    else:
+        print(
+            'Download: (not found; pass --base-dir to clean zip archives)'
+        )
     print()
 
     started = time.time()
-    stats = cleanup(db_path, dry_run=args.dry_run, base_dir=args.base_dir)
+    stats = cleanup(
+        db_path,
+        dry_run=args.dry_run,
+        base_dir=base_dir,
+        fallback_dir=fallback_dir,
+    )
     elapsed = time.time() - started
 
     print()
@@ -335,6 +411,7 @@ def main() -> None:
     print('  Latest not found (skipped):  %d' % stats['latest_not_found'])
     print('  Zip archives deleted:        %d' % stats['cleaned_zips'])
     print('  Task rows deleted:           %d' % stats['cleaned_tasks'])
+    print('  Skipped (no download dir):   %d' % stats['skipped_no_dir'])
     print('  Elapsed:                     %.1f s' % elapsed)
     if args.dry_run:
         print('  (dry-run — nothing was actually changed)')

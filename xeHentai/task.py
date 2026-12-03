@@ -600,9 +600,26 @@ class Task(object):
         return (ARCHIVE_HEADER + "\n" + json_zip_meta).encode("UTF-8")
 
     def update_meta(self, meta: Dict[str, Any]) -> None:
-        """Update metadata with type validation for critical fields"""
+        """Update metadata with type validation for critical fields.
+
+        For a finished task, also migrate an old-title archive to the new
+        filename when a refetch changes the display title.
+        """
+        old_dir = ""
+        try:
+            old_dir = self.get_task_dir()
+        except Exception:
+            pass
         self.meta.update_from_dict(meta)
         self.meta.select_display_title(bool(self.config.get("jpn_title")))
+        try:
+            self.migrate_archive_to_current_title(old_dir)
+        except Exception:
+            self.logger.warning(
+                "archive migration failed for task %s:\n%s",
+                self.guid,
+                traceback.format_exc(),
+            )
 
     def base_url(self):
         return re.findall(RESTR_SITE, self.url)[0]
@@ -970,6 +987,105 @@ class Task(object):
                 f"{gallery_id} - {util.legalpath(self.meta.title)}",
             )
 
+    def _archive_is_usable(self, path: str) -> bool:
+        """Return True when *path* is a non-empty zip with the expected count."""
+        try:
+            with zipfile.ZipFile(path, "r") as zf:
+                count = len(
+                    [name for name in zf.namelist() if not name.endswith("/")]
+                )
+        except (OSError, zipfile.BadZipFile):
+            return False
+        if count <= 0:
+            return False
+        if self.meta.total and count != self.meta.total:
+            return False
+        return True
+
+    def migrate_archive_to_current_title(self, old_dir: str) -> Optional[Tuple[str, str, str]]:
+        """Rename an old-title archive after refetching metadata.
+
+        A finished task's archive name is derived from ``meta.title``.  A
+        refetch can change that title (site rename, jpn/English title switch,
+        Unicode normalization), so the old zip must be moved to the new path
+        before the task is saved.  A tiny partial zip left by ``make_archive``
+        at the new path is moved aside rather than overwritten.
+        """
+        if self.state not in (TASK_STATE_FINISHED, TASK_STATE_HAS_NEW_VERSION):
+            return None
+        if not old_dir:
+            return None
+        new_dir = self.get_task_dir()
+        if os.path.normcase(os.path.abspath(old_dir)) == os.path.normcase(
+            os.path.abspath(new_dir)
+        ):
+            return None
+
+        old_zip = old_dir + ".zip"
+        new_zip = new_dir + ".zip"
+        candidates: List[str] = []
+        if os.path.isfile(old_zip):
+            candidates.append(old_zip)
+
+        bucket = self._get_gid_bucket_dir(str(self.gid))
+        if bucket and os.path.isdir(bucket):
+            prefix = "%s - " % self.gid
+            try:
+                for name in os.listdir(bucket):
+                    if not name.startswith(prefix) or not name.lower().endswith(
+                        ".zip"
+                    ):
+                        continue
+                    path = os.path.join(bucket, name)
+                    if os.path.normcase(os.path.abspath(path)) != os.path.normcase(
+                        os.path.abspath(new_zip)
+                    ):
+                        candidates.append(path)
+            except OSError:
+                pass
+
+        seen = set()
+        source = None
+        for path in candidates:
+            key = os.path.normcase(os.path.abspath(path))
+            if key in seen:
+                continue
+            seen.add(key)
+            if self._archive_is_usable(path):
+                source = path
+                break
+        if source is None:
+            return None
+
+        backup = ""
+        if os.path.isfile(new_zip):
+            if self._archive_is_usable(new_zip):
+                # The new path is already valid; keep the old file untouched.
+                return None
+            backup = "%s.partial-%s" % (
+                new_zip,
+                datetime.now().strftime("%Y%m%d%H%M%S"),
+            )
+            os.replace(new_zip, backup)
+
+        parent = os.path.dirname(new_zip)
+        if parent and not os.path.isdir(parent):
+            os.makedirs(parent)
+        os.replace(source, new_zip)
+        self.logger.info(
+            "migrated archive for task %s: %s -> %s",
+            self.guid,
+            source,
+            new_zip,
+        )
+        if backup:
+            self.logger.info(
+                "backed up partial archive for task %s: %s",
+                self.guid,
+                backup,
+            )
+        return source, new_zip, backup
+
     def build_page_queue(self):
         """Build the page queue based on fid_page_hash_map and existing files."""
 
@@ -1124,17 +1240,20 @@ class Task(object):
 
                     return arc, False
 
+            # Validate before opening the destination in "w" mode: otherwise a
+            # failed archive rebuild leaves a tiny empty zip at the expected
+            # path, which later looks like a real archive to the UI.
+            if len(self.fid_2_file_name_map) != self.meta.total:
+                raise ValueError(
+                    "File count mismatch when making archive: expected %d, got %d"
+                    % (self.meta.total, len(self.fid_2_file_name_map))
+                )
+
             with zipfile.ZipFile(arc, "w") as zipfile_target:
                 # zip comment created
                 # store json info in respective zip file
                 # thus metadata can be packed with comic it self in a single file
                 zipfile_target.comment = expected_meta
-
-                if len(self.fid_2_file_name_map) != self.meta.total:
-                    raise ValueError(
-                        "File count mismatch when making archive: expected %d, got %d"
-                        % (self.meta.total, len(self.fid_2_file_name_map))
-                    )
 
                 for fid, name in self.fid_2_file_name_map.items():
                     full_path = os.path.join(dpath, name)
