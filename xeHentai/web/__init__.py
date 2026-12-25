@@ -416,41 +416,35 @@ def create_app(xeH: HostProtocol) -> FastAPI:
     async def ui_task_row(guid: str, request: Request):
         """Return just the HTML for one task row (used by htmx for in-place refresh)."""
         xeH = request.app.state.xeH
-        task = xeH._get_active_task(guid)
-        cold = task is None
-        if cold:
-            task = xeH._hydrate_task(guid)
+        # Read-only: no _active_tasks registration, no save, no updated_at bump.
+        task = xeH._load_task_readonly(guid)
 
         if task is None:
             return HTMLResponse("", status_code=404)
 
-        try:
-            total = task.meta.total if task.meta else 0
-            done = len(task._flist_done)
-            # _flist_done is not serialized; cold finished tasks hydrate with done=0
-            from ..const import TASK_STATE_FINISHED, TASK_STATE_HAS_NEW_VERSION
-            if done == 0 and task.state == TASK_STATE_FINISHED:
-                done = total
-            read_target = None
-            if task.state == TASK_STATE_HAS_NEW_VERSION:
-                read_target = _read_target_for_versions(
-                    task.meta.newer_versions if task.meta else []
-                )
-            return _render("task_row.html.j2", {
-                "guid": task.guid,
-                "gid": task.gid,
-                "url": task.url,
-                "title": task.meta.title if task.meta else task.gid,
-                "state": task.state,
-                "state_name": _state_name(task.state),
-                "state_css": _state_css(task.state),
-                "total": total,
-                "done": done,
-                "read_target": read_target,
-            })
-        finally:
-            if cold:
-                xeH._dehydrate_task(guid)
+        total = task.meta.total if task.meta else 0
+        done = len(task._flist_done)
+        # _flist_done is not serialized; cold finished tasks hydrate with done=0
+        from ..const import TASK_STATE_FINISHED, TASK_STATE_HAS_NEW_VERSION
+        if done == 0 and task.state == TASK_STATE_FINISHED:
+            done = total
+        read_target = None
+        if task.state == TASK_STATE_HAS_NEW_VERSION:
+            read_target = _read_target_for_versions(
+                task.meta.newer_versions if task.meta else []
+            )
+        return _render("task_row.html.j2", {
+            "guid": task.guid,
+            "gid": task.gid,
+            "url": task.url,
+            "title": task.meta.title if task.meta else task.gid,
+            "state": task.state,
+            "state_name": _state_name(task.state),
+            "state_css": _state_css(task.state),
+            "total": total,
+            "done": done,
+            "read_target": read_target,
+        })
 
     @app.get("/tasks/{guid}/read", response_class=HTMLResponse)
     async def ui_task_read(guid: str, request: Request,
@@ -466,65 +460,59 @@ def create_app(xeH: HostProtocol) -> FastAPI:
     async def ui_task_read_page(guid: str, page: int, request: Request,
                                  scroll: int = Query(0, description="1=scroll mode")):
         xeH = request.app.state.xeH
-        task = xeH._get_active_task(guid)
-        cold = task is None
-        if cold:
-            task = xeH._hydrate_task(guid)
+        # Read-only: no _active_tasks registration, no save, no updated_at bump.
+        task = xeH._load_task_readonly(guid)
         if task is None:
             return HTMLResponse("<h1>Task not found</h1>", status_code=404)
-        try:
-            total = task.meta.total if task.meta else 0
-            zfill = len(str(total)) if total > 0 else 1
-            if not task.fid_2_img_hash_map or not task.fid_2_file_name_map:
-                task.ensure_file_maps()
-            if not total:
-                total = len(task.fid_2_img_hash_map)
+        total = task.meta.total if task.meta else 0
+        zfill = len(str(total)) if total > 0 else 1
+        if not task.fid_2_img_hash_map or not task.fid_2_file_name_map:
+            task.ensure_file_maps(touch=False)
+        if not total:
+            total = len(task.fid_2_img_hash_map)
 
-            sp = max(1, min(page, total or 1))
-            images = []
-            win_start = 1
-            win_end = total
-            if task.fid_2_img_hash_map and task.fid_2_file_name_map:
-                if scroll:
-                    # Scroll mode: all images (but lazy-loaded)
-                    fid_range = range(1, total + 1)
-                else:
-                    # Comic mode: 20-page batches, shift by 10 pages.
-                    # sp=1 → batch 0: pages  1-20
-                    # sp=11→ batch 1: pages 11-30  (triggers at page 11)
-                    # sp=21→ batch 2: pages 21-40
-                    BATCH = 20
-                    HALF = 10
-                    batch_num = (sp - 1) // HALF
-                    win_start = batch_num * HALF + 1
-                    win_end = min(total, win_start + BATCH - 1)
-                    fid_range = range(win_start, win_end + 1)
-                for fid in fid_range:
-                    fid_str = str(fid).zfill(zfill)
-                    file_hash = task.fid_2_img_hash_map.get(str(fid), "")
-                    file_name = task.fid_2_file_name_map.get(str(fid), "")
-                    if file_name and file_hash:
-                        ext = file_name.rsplit(".", 1)[-1] if "." in file_name else "jpg"
-                        images.append({
-                            "fid": fid_str,
-                            "url": f"/api/img/{task.gid}/{fid_str}-{file_hash}.{ext}",
-                        })
+        sp = max(1, min(page, total or 1))
+        images = []
+        win_start = 1
+        win_end = total
+        if task.fid_2_img_hash_map and task.fid_2_file_name_map:
+            if scroll:
+                # Scroll mode: all images (but lazy-loaded)
+                fid_range = range(1, total + 1)
+            else:
+                # Comic mode: 20-page batches, shift by 10 pages.
+                # sp=1 → batch 0: pages  1-20
+                # sp=11→ batch 1: pages 11-30  (triggers at page 11)
+                # sp=21→ batch 2: pages 21-40
+                BATCH = 20
+                HALF = 10
+                batch_num = (sp - 1) // HALF
+                win_start = batch_num * HALF + 1
+                win_end = min(total, win_start + BATCH - 1)
+                fid_range = range(win_start, win_end + 1)
+            for fid in fid_range:
+                fid_str = str(fid).zfill(zfill)
+                file_hash = task.fid_2_img_hash_map.get(str(fid), "")
+                file_name = task.fid_2_file_name_map.get(str(fid), "")
+                if file_name and file_hash:
+                    ext = file_name.rsplit(".", 1)[-1] if "." in file_name else "jpg"
+                    images.append({
+                        "fid": fid_str,
+                        "url": f"/api/img/{task.gid}/{fid_str}-{file_hash}.{ext}",
+                    })
 
-            return _render("reader.html.j2", {
-                "current_path": str(request.url.path),
-                "guid": task.guid,
-                "gid": task.gid,
-                "title": task.meta.title if task.meta else task.gid,
-                "total": total,
-                "images": images,
-                "scroll_mode": bool(scroll),
-                "start_page": sp,
-                "win_start": win_start if not scroll else 1,
-                "win_end": win_end if not scroll else total,
-            })
-        finally:
-            if cold:
-                xeH._dehydrate_task(guid)
+        return _render("reader.html.j2", {
+            "current_path": str(request.url.path),
+            "guid": task.guid,
+            "gid": task.gid,
+            "title": task.meta.title if task.meta else task.gid,
+            "total": total,
+            "images": images,
+            "scroll_mode": bool(scroll),
+            "start_page": sp,
+            "win_start": win_start if not scroll else 1,
+            "win_end": win_end if not scroll else total,
+        })
 
     @app.get("/tasks/{guid}/pages", response_class=HTMLResponse)
     async def ui_task_pages(guid: str, request: Request,
@@ -532,208 +520,190 @@ def create_app(xeH: HostProtocol) -> FastAPI:
                              to: int = Query(..., ge=1)):
         """Return page-div HTML fragment for htmx batch preloading in comic mode."""
         xeH = request.app.state.xeH
-        task = xeH._get_active_task(guid)
-        cold = task is None
-        if cold:
-            task = xeH._hydrate_task(guid)
+        # Read-only: no _active_tasks registration, no save, no updated_at bump.
+        task = xeH._load_task_readonly(guid)
         if task is None:
             return HTMLResponse("", status_code=404)
-        try:
-            total = task.meta.total if task.meta else 0
-            zfill = len(str(total)) if total > 0 else 1
-            if not task.fid_2_img_hash_map or not task.fid_2_file_name_map:
-                task.ensure_file_maps()
+        total = task.meta.total if task.meta else 0
+        zfill = len(str(total)) if total > 0 else 1
+        if not task.fid_2_img_hash_map or not task.fid_2_file_name_map:
+            task.ensure_file_maps(touch=False)
 
-            fragments = []
-            for fid in range(max(1, fr), min(total, to) + 1):
-                fid_str = str(fid).zfill(zfill)
-                file_hash = task.fid_2_img_hash_map.get(str(fid), "")
-                file_name = task.fid_2_file_name_map.get(str(fid), "")
-                if file_name and file_hash:
-                    ext = file_name.rsplit(".", 1)[-1] if "." in file_name else "jpg"
-                    fragments.append(
-                        f'<div id="page-{fid_str}" class="reader-page flex flex-col items-center justify-center min-h-screen hidden">'
-                        f'<img src="/api/img/{task.gid}/{fid_str}-{file_hash}.{ext}"'
-                        f' alt="Page {fid_str}" class="max-w-full max-h-screen object-contain cursor-pointer select-none"'
-                        f' onclick="handleImageClick(event)"'
-                        f' draggable="false" />'
-                        f'</div>'
-                    )
-            return HTMLResponse("".join(fragments))
-        finally:
-            if cold:
-                xeH._dehydrate_task(guid)
+        fragments = []
+        for fid in range(max(1, fr), min(total, to) + 1):
+            fid_str = str(fid).zfill(zfill)
+            file_hash = task.fid_2_img_hash_map.get(str(fid), "")
+            file_name = task.fid_2_file_name_map.get(str(fid), "")
+            if file_name and file_hash:
+                ext = file_name.rsplit(".", 1)[-1] if "." in file_name else "jpg"
+                fragments.append(
+                    f'<div id="page-{fid_str}" class="reader-page flex flex-col items-center justify-center min-h-screen hidden">'
+                    f'<img src="/api/img/{task.gid}/{fid_str}-{file_hash}.{ext}"'
+                    f' alt="Page {fid_str}" class="max-w-full max-h-screen object-contain cursor-pointer select-none"'
+                    f' onclick="handleImageClick(event)"'
+                    f' draggable="false" />'
+                    f'</div>'
+                )
+        return HTMLResponse("".join(fragments))
 
     @app.get("/tasks/{guid}", response_class=HTMLResponse)
     async def ui_task_detail(guid: str, request: Request):
         xeH = request.app.state.xeH
-        task = xeH._get_active_task(guid)
-        cold = task is None
-        if cold:
-            task = xeH._hydrate_task(guid)
+        # Read-only: no _active_tasks registration, no save, no updated_at bump.
+        task = xeH._load_task_readonly(guid)
 
         if task is None:
             return HTMLResponse("<h1>Task not found</h1>", status_code=404)
 
-        try:
-            total = task.meta.total if task.meta else 0
-            zfill = len(str(total)) if total > 0 else 1
-            # Rebuild maps from zip for old tasks
-            if not task.fid_2_img_hash_map or not task.fid_2_file_name_map:
-                task.ensure_file_maps()
-            # Build image list (may be large, preview handled in template)
-            all_images = []
-            for fid in range(1, total + 1):
-                fid_str = str(fid).zfill(zfill)
-                file_hash = task.fid_2_img_hash_map.get(str(fid), "")
-                file_name = task.fid_2_file_name_map.get(str(fid), "")
-                if file_name and file_hash:
-                    ext = file_name.rsplit(".", 1)[-1] if "." in file_name else "jpg"
-                    all_images.append({
-                        "fid": fid_str,
-                        "url": f"/api/img/{task.gid}/{fid_str}-{file_hash}.{ext}",
-                        "file_name": file_name,
-                    })
+        total = task.meta.total if task.meta else 0
+        zfill = len(str(total)) if total > 0 else 1
+        # Rebuild maps from zip for old tasks
+        if not task.fid_2_img_hash_map or not task.fid_2_file_name_map:
+            task.ensure_file_maps(touch=False)
+        # Build image list (may be large, preview handled in template)
+        all_images = []
+        for fid in range(1, total + 1):
+            fid_str = str(fid).zfill(zfill)
+            file_hash = task.fid_2_img_hash_map.get(str(fid), "")
+            file_name = task.fid_2_file_name_map.get(str(fid), "")
+            if file_name and file_hash:
+                ext = file_name.rsplit(".", 1)[-1] if "." in file_name else "jpg"
+                all_images.append({
+                    "fid": fid_str,
+                    "url": f"/api/img/{task.gid}/{fid_str}-{file_hash}.{ext}",
+                    "file_name": file_name,
+                })
 
-            # Enrich newer_versions with task guids for linking
-            from .. import session_store
-            nv_enriched = []
-            for nv in (task.meta.newer_versions if task.meta else []):
-                nv_guid = session_store.find_guid_by_gid(str(nv.get("gid", "")))
-                nv_enriched.append({**nv, "guid": nv_guid})
+        # Enrich newer_versions with task guids for linking
+        from .. import session_store
+        nv_enriched = []
+        for nv in (task.meta.newer_versions if task.meta else []):
+            nv_guid = session_store.find_guid_by_gid(str(nv.get("gid", "")))
+            nv_enriched.append({**nv, "guid": nv_guid})
 
-            # Subscription state for the subscribe/unsubscribe button
-            sub_row = session_store.get_subscription_by_gid(str(task.gid))
-            subscription_id = int(sub_row["id"]) if sub_row else None
+        # Subscription state for the subscribe/unsubscribe button
+        sub_row = session_store.get_subscription_by_gid(str(task.gid))
+        subscription_id = int(sub_row["id"]) if sub_row else None
 
-            parent = task.meta.parent if task.meta else None
-            parent_info = None
-            if isinstance(parent, dict) and parent.get("gid"):
-                parent_gid = str(parent["gid"])
-                parent_info = {
-                    **parent,
-                    "gid": parent_gid,
-                    "guid": session_store.find_guid_by_gid(parent_gid),
-                }
+        parent = task.meta.parent if task.meta else None
+        parent_info = None
+        if isinstance(parent, dict) and parent.get("gid"):
+            parent_gid = str(parent["gid"])
+            parent_info = {
+                **parent,
+                "gid": parent_gid,
+                "guid": session_store.find_guid_by_gid(parent_gid),
+            }
 
-            # Group tags by prefix. Each entry carries the display label and
-            # the full namespace:value tag (URL-encoded) so the template can
-            # link it to /tasks?f_search=<tag> for tag-based search.
-            # Tags containing spaces are double-quoted so the search parser
-            # keeps them as a single term (still exact-matched via task_tags).
-            _tag_categories = [
-                "language", "parody", "character", "cosplayer",
-                "group", "artist", "male", "female", "mixed",
-            ]
-            _tag_groups = {c: [] for c in _tag_categories}
-            _tag_groups["other"] = []
-            for tag in (task.meta.tags if task.meta else []):
-                tag_str = str(tag)
-                search_tag = '"%s"' % tag_str if " " in tag_str else tag_str
-                placed = False
-                for cat in _tag_categories:
-                    prefix = cat + ":"
-                    if tag_str.startswith(prefix):
-                        _tag_groups[cat].append({
-                            "label": tag_str[len(prefix):],
-                            "search": quote(search_tag, safe=''),
-                        })
-                        placed = True
-                        break
-                if not placed:
-                    _tag_groups["other"].append({
-                        "label": tag_str,
+        # Group tags by prefix. Each entry carries the display label and
+        # the full namespace:value tag (URL-encoded) so the template can
+        # link it to /tasks?f_search=<tag> for tag-based search.
+        # Tags containing spaces are double-quoted so the search parser
+        # keeps them as a single term (still exact-matched via task_tags).
+        _tag_categories = [
+            "language", "parody", "character", "cosplayer",
+            "group", "artist", "male", "female", "mixed",
+        ]
+        _tag_groups = {c: [] for c in _tag_categories}
+        _tag_groups["other"] = []
+        for tag in (task.meta.tags if task.meta else []):
+            tag_str = str(tag)
+            search_tag = '"%s"' % tag_str if " " in tag_str else tag_str
+            placed = False
+            for cat in _tag_categories:
+                prefix = cat + ":"
+                if tag_str.startswith(prefix):
+                    _tag_groups[cat].append({
+                        "label": tag_str[len(prefix):],
                         "search": quote(search_tag, safe=''),
                     })
+                    placed = True
+                    break
+            if not placed:
+                _tag_groups["other"].append({
+                    "label": tag_str,
+                    "search": quote(search_tag, safe=''),
+                })
 
-            # Get updated_at for finished tasks
-            finished_at = ""
-            if task.state == TASK_STATE_FINISHED:
-                row = session_store.get_task_row(guid)
-                if row and row.get("updated_at"):
-                    finished_at = _fmt_ts(row.get("updated_at"))
+        # Get updated_at for finished tasks
+        finished_at = ""
+        if task.state == TASK_STATE_FINISHED:
+            row = session_store.get_task_row(guid)
+            if row and row.get("updated_at"):
+                finished_at = _fmt_ts(row.get("updated_at"))
 
-            # _flist_done is not serialized; cold finished tasks hydrate with done=0
-            done = len(task._flist_done)
-            if done == 0 and task.state == TASK_STATE_FINISHED:
-                done = total
+        # _flist_done is not serialized; cold finished tasks hydrate with done=0
+        done = len(task._flist_done)
+        if done == 0 and task.state == TASK_STATE_FINISHED:
+            done = total
 
-            return _render("task_detail.html.j2", {
-                "current_path": str(request.url.path),
-                "guid": task.guid,
-                "gid": task.gid,
-                "url": task.url,
-                "state": task.state,
-                "state_name": _state_name(task.state),
-                "state_css": _state_css(task.state),
-                "title": task.meta.title if task.meta else "",
-                "title_japanese": task.meta.title_japanese if task.meta else "",
-                "posted": task.meta.posted if task.meta else "",
-                "language": task.meta.language if task.meta else "",
-                "language_translated": (
-                    task.meta.language_translated if task.meta else False
-                ),
-                "category": task.meta.category if task.meta else "",
-                "parent": parent_info,
-                "rating_count": task.meta.rating_count if task.meta else 0,
-                "rating_average": (
-                    task.meta.rating_average if task.meta else None
-                ),
-                "total": total,
-                "done": done,
-                "finished_at": finished_at,
-                "tag_groups": _tag_groups,
-                "newer_versions": nv_enriched,
-                "read_target": _read_target_for_versions(
-                    task.meta.newer_versions if task.meta else []
-                ),
-                "subscription_id": subscription_id,
-                "subscribed": subscription_id is not None,
-                "all_images": all_images,
-                "image_offset": 0,
-                "page_size": 18,
-            })
-        finally:
-            if cold:
-                xeH._dehydrate_task(guid)
+        return _render("task_detail.html.j2", {
+            "current_path": str(request.url.path),
+            "guid": task.guid,
+            "gid": task.gid,
+            "url": task.url,
+            "state": task.state,
+            "state_name": _state_name(task.state),
+            "state_css": _state_css(task.state),
+            "title": task.meta.title if task.meta else "",
+            "title_japanese": task.meta.title_japanese if task.meta else "",
+            "posted": task.meta.posted if task.meta else "",
+            "language": task.meta.language if task.meta else "",
+            "language_translated": (
+                task.meta.language_translated if task.meta else False
+            ),
+            "category": task.meta.category if task.meta else "",
+            "parent": parent_info,
+            "rating_count": task.meta.rating_count if task.meta else 0,
+            "rating_average": (
+                task.meta.rating_average if task.meta else None
+            ),
+            "total": total,
+            "done": done,
+            "finished_at": finished_at,
+            "tag_groups": _tag_groups,
+            "newer_versions": nv_enriched,
+            "read_target": _read_target_for_versions(
+                task.meta.newer_versions if task.meta else []
+            ),
+            "subscription_id": subscription_id,
+            "subscribed": subscription_id is not None,
+            "all_images": all_images,
+            "image_offset": 0,
+            "page_size": 18,
+        })
 
     @app.get("/tasks/{guid}/images", response_class=HTMLResponse)
     async def ui_task_images(guid: str, request: Request,
                               offset: int = Query(0, ge=0)):
         """Return a page of the image grid fragment for htmx pagination."""
         xeH = request.app.state.xeH
-        task = xeH._get_active_task(guid)
-        cold = task is None
-        if cold:
-            task = xeH._hydrate_task(guid)
+        # Read-only: no _active_tasks registration, no save, no updated_at bump.
+        task = xeH._load_task_readonly(guid)
         if task is None:
             return HTMLResponse("", status_code=404)
-        try:
-            total = task.meta.total if task.meta else 0
-            zfill = len(str(total)) if total > 0 else 1
-            if not task.fid_2_img_hash_map or not task.fid_2_file_name_map:
-                task.ensure_file_maps()
-            all_images = []
-            for fid in range(1, total + 1):
-                fid_str = str(fid).zfill(zfill)
-                file_hash = task.fid_2_img_hash_map.get(str(fid), "")
-                file_name = task.fid_2_file_name_map.get(str(fid), "")
-                if file_name and file_hash:
-                    ext = file_name.rsplit(".", 1)[-1] if "." in file_name else "jpg"
-                    all_images.append({
-                        "fid": fid_str,
-                        "url": f"/api/img/{task.gid}/{fid_str}-{file_hash}.{ext}",
-                    })
-            return _render("task_images.html.j2", {
-                "guid": guid,
-                "total": total,
-                "all_images": all_images,
-                "image_offset": offset,
-                "page_size": 18,
-            })
-        finally:
-            if cold:
-                xeH._dehydrate_task(guid)
+        total = task.meta.total if task.meta else 0
+        zfill = len(str(total)) if total > 0 else 1
+        if not task.fid_2_img_hash_map or not task.fid_2_file_name_map:
+            task.ensure_file_maps(touch=False)
+        all_images = []
+        for fid in range(1, total + 1):
+            fid_str = str(fid).zfill(zfill)
+            file_hash = task.fid_2_img_hash_map.get(str(fid), "")
+            file_name = task.fid_2_file_name_map.get(str(fid), "")
+            if file_name and file_hash:
+                ext = file_name.rsplit(".", 1)[-1] if "." in file_name else "jpg"
+                all_images.append({
+                    "fid": fid_str,
+                    "url": f"/api/img/{task.gid}/{fid_str}-{file_hash}.{ext}",
+                })
+        return _render("task_images.html.j2", {
+            "guid": guid,
+            "total": total,
+            "all_images": all_images,
+            "image_offset": offset,
+            "page_size": 18,
+        })
 
     @app.get("/add", response_class=HTMLResponse)
     async def ui_add_task(request: Request):

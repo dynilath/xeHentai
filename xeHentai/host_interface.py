@@ -68,6 +68,10 @@ class HostInterface(Protocol):
         """Load a single Task from the DB into the active set and return it."""
         ...
 
+    def _load_task_readonly(self, guid: str) -> Optional[Task]:
+        """Load a Task for a pure read without registering or persisting it."""
+        ...
+
     def _dehydrate_task(self, guid: str) -> None:
         """Persist an active Task back to the DB and evict it from memory."""
         ...

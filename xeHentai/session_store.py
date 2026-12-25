@@ -476,12 +476,24 @@ def save_tasks(tasks: Dict[str, Any], path: str = TASKS_DB_FILE) -> None:
     _save_tasks_sqlite(tasks, path)
 
 
-def save_single_task(guid: str, task_payload: Dict[str, Any], db_path: str = TASKS_DB_FILE) -> None:
+def save_single_task(
+    guid: str,
+    task_payload: Dict[str, Any],
+    db_path: str = TASKS_DB_FILE,
+    touch: bool = True,
+) -> None:
+    """Upsert one task row.
+
+    ``touch=False`` leaves ``updated_at`` untouched: used for repairs made
+    while serving a read (rebuilding file maps), which are not task updates.
+    """
     _ensure_schema_once(db_path)
     conn = _connect(db_path)
     now_ts = int(time.time())
     try:
         row = _extract_task_row(task_payload, guid)
+        # Keep the timestamp of the existing row when this is not a real update.
+        updated_at_sql = 'updated_at = excluded.updated_at' if touch else 'updated_at = tasks.updated_at'
         with conn:
             conn.execute(
                 '''
@@ -494,8 +506,9 @@ def save_single_task(guid: str, task_payload: Dict[str, Any], db_path: str = TAS
                     title = excluded.title,
                     total = excluded.total,
                     payload = excluded.payload,
-                    updated_at = excluded.updated_at
-                ''',
+                    %s
+                '''
+                % updated_at_sql,
                 (
                     row['guid'],
                     row['gid'],
@@ -1134,15 +1147,15 @@ def load_task_payload(guid: str, db_path: str = TASKS_DB_FILE) -> Optional[Dict[
     return payload
 
 
-def save_task_from_active(task, db_path: str = TASKS_DB_FILE) -> None:
+def save_task_from_active(task, db_path: str = TASKS_DB_FILE, touch: bool = True) -> None:
     """Persist an active Task object back to the DB (single-row upsert).
 
     Maintains `_TASKS_CACHE` so subsequent save_single_task diffing is cheap.
     The cache now only ever holds active tasks, so its size is bounded by the
-    async task concurrency cap.
+    async task concurrency cap.  ``touch=False`` keeps ``updated_at`` as is.
     """
     payload = task.to_dict()
-    save_single_task(str(task.guid), payload, db_path)
+    save_single_task(str(task.guid), payload, db_path, touch=touch)
 
 
 def update_task_state(guid: str, phase_state: int, db_path: str = TASKS_DB_FILE) -> None:

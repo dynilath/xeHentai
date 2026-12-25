@@ -167,14 +167,19 @@ class xeHentai(HostInterface):
         """Return an in-memory active Task without hydrating. None if cold."""
         return self._active_tasks.get(guid)
 
-    def _hydrate_task(self, guid: str) -> Optional[Task]:
-        """Load a single Task from the DB into the active set and return it.
+    def _load_task_readonly(self, guid: str) -> Optional[Task]:
+        """Load a task for a pure read: the active instance if there is one,
+        otherwise a private instance built from the DB row.
 
-        If the task is already active, returns the existing instance. If the
-        guid is unknown, returns None. Hydration parses one payload row (~1ms).
+        Unlike ``_hydrate_task`` the result is NOT registered in
+        ``_active_tasks`` and is never written back, so serving a page or an
+        image cannot bump ``updated_at``.  Callers must treat the result as
+        read-only: a real state change needs the regular hydrate/dehydrate
+        path (and save).
         """
-        if guid in self._active_tasks:
-            return self._active_tasks[guid]
+        active = self._active_tasks.get(guid)
+        if active is not None:
+            return active
         payload = session_store.load_task_payload(guid)
         if payload is None:
             return None
@@ -183,10 +188,23 @@ class xeHentai(HostInterface):
             t.from_dict(payload, core_config=self.config)
         except Exception:
             self.logger.warning(
-                "Failed to hydrate task %s:\n%s" % (guid, traceback.format_exc())
+                "Failed to load task %s for reading:\n%s" % (guid, traceback.format_exc())
             )
             return None
         t._reuse_index = self.global_reuse_index
+        return t
+
+    def _hydrate_task(self, guid: str) -> Optional[Task]:
+        """Load a single Task from the DB into the active set and return it.
+
+        If the task is already active, returns the existing instance. If the
+        guid is unknown, returns None. Hydration parses one payload row (~1ms).
+        """
+        if guid in self._active_tasks:
+            return self._active_tasks[guid]
+        t = self._load_task_readonly(guid)
+        if t is None:
+            return None
         self._active_tasks[guid] = t
         return t
 

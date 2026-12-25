@@ -1333,13 +1333,16 @@ class Task(object):
             self.meta.total = len(members)
         return True
 
-    def ensure_file_maps(self, persist: bool = True) -> bool:
+    def ensure_file_maps(self, persist: bool = True, touch: bool = True) -> bool:
         """Make sure the fid→hash/name maps are populated, rebuilding if needed.
 
         Tasks finished before the maps were persisted only carry empty dicts
         in the DB, so they must be reconstructed from the archive. Rebuilding
         reads and hashes the entire archive, so the result is written back to
         the DB to keep that cost to once per task instead of once per request.
+
+        ``touch=False`` persists the rebuilt maps without bumping
+        ``updated_at`` (the repair is not a task update; used by read paths).
 
         Returns True when the maps are usable afterwards.
         """
@@ -1351,7 +1354,7 @@ class Task(object):
             from . import session_store
 
             try:
-                session_store.save_task_from_active(self)
+                session_store.save_task_from_active(self, touch=touch)
             except Exception:
                 # Caching is best-effort; the rebuilt maps stay valid in memory.
                 self.logger.warning(

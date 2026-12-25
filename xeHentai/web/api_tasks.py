@@ -216,41 +216,34 @@ async def get_task(guid: str, request: Request):
     """Get full task detail by GUID."""
     xeH = request.app.state.xeH
 
-    # Try active first, then hydrate from DB
-    task = xeH._get_active_task(guid)
-    cold = task is None
-    if cold:
-        task = xeH._hydrate_task(guid)
+    # Read-only: no _active_tasks registration, no save, no updated_at bump.
+    task = xeH._load_task_readonly(guid)
 
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")
 
-    try:
-        return TaskDetailResponse(
-            guid=task.guid,
-            gid=task.gid,
-            url=task.url,
-            phase_state=task.state,
-            title=task.meta.title if task.meta else "",
-            title_japanese=task.meta.title_japanese if task.meta else None,
-            posted=task.meta.posted if task.meta else None,
-            language=task.meta.language if task.meta else "",
-            language_translated=(
-                task.meta.language_translated if task.meta else False
-            ),
-            category=task.meta.category if task.meta else "",
-            parent=task.meta.parent if task.meta else None,
-            rating_count=task.meta.rating_count if task.meta else 0,
-            rating_average=task.meta.rating_average if task.meta else None,
-            total=task.meta.total if task.meta else 0,
-            done=len(task._flist_done),
-            tags=task.meta.tags if task.meta else [],
-            newer_versions=task.meta.newer_versions if task.meta else [],
-            download_ori=task.config.get("download_ori", False),
-        )
-    finally:
-        if cold:
-            xeH._dehydrate_task(guid)
+    return TaskDetailResponse(
+        guid=task.guid,
+        gid=task.gid,
+        url=task.url,
+        phase_state=task.state,
+        title=task.meta.title if task.meta else "",
+        title_japanese=task.meta.title_japanese if task.meta else None,
+        posted=task.meta.posted if task.meta else None,
+        language=task.meta.language if task.meta else "",
+        language_translated=(
+            task.meta.language_translated if task.meta else False
+        ),
+        category=task.meta.category if task.meta else "",
+        parent=task.meta.parent if task.meta else None,
+        rating_count=task.meta.rating_count if task.meta else 0,
+        rating_average=task.meta.rating_average if task.meta else None,
+        total=task.meta.total if task.meta else 0,
+        done=len(task._flist_done),
+        tags=task.meta.tags if task.meta else [],
+        newer_versions=task.meta.newer_versions if task.meta else [],
+        download_ori=task.config.get("download_ori", False),
+    )
 
 
 @router.delete("/{guid}", response_model=SuccessResponse)
@@ -306,41 +299,35 @@ async def get_task_images(guid: str, request: Request):
     """Get list of image URLs for a task (content-addressed URLs)."""
     xeH = request.app.state.xeH
 
-    task = xeH._get_active_task(guid)
-    cold = task is None
-    if cold:
-        task = xeH._hydrate_task(guid)
+    # Read-only: no _active_tasks registration, no save, no updated_at bump.
+    task = xeH._load_task_readonly(guid)
 
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")
 
-    try:
-        total = task.meta.total if task.meta else 0
-        if total == 0:
-            return []
+    total = task.meta.total if task.meta else 0
+    if total == 0:
+        return []
 
-        images: List[ImageInfo] = []
-        zfill_width = len(str(total))
+    images: List[ImageInfo] = []
+    zfill_width = len(str(total))
 
-        for fid in range(1, total + 1):
-            fid_str = str(fid).zfill(zfill_width)
-            file_hash = task.fid_2_img_hash_map.get(str(fid), "")
-            file_name = task.fid_2_file_name_map.get(str(fid), "")
+    for fid in range(1, total + 1):
+        fid_str = str(fid).zfill(zfill_width)
+        file_hash = task.fid_2_img_hash_map.get(str(fid), "")
+        file_name = task.fid_2_file_name_map.get(str(fid), "")
 
-            if not file_name or not file_hash:
-                continue
+        if not file_name or not file_hash:
+            continue
 
-            ext = file_name.rsplit(".", 1)[-1] if "." in file_name else "jpg"
-            url = f"/api/img/{task.gid}/{fid_str}-{file_hash}.{ext}"
+        ext = file_name.rsplit(".", 1)[-1] if "." in file_name else "jpg"
+        url = f"/api/img/{task.gid}/{fid_str}-{file_hash}.{ext}"
 
-            images.append(ImageInfo(
-                fid=fid_str,
-                url=url,
-                file_name=file_name,
-                file_hash=file_hash,
-            ))
+        images.append(ImageInfo(
+            fid=fid_str,
+            url=url,
+            file_name=file_name,
+            file_hash=file_hash,
+        ))
 
-        return images
-    finally:
-        if cold:
-            xeH._dehydrate_task(guid)
+    return images

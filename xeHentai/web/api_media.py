@@ -38,6 +38,9 @@ def get_image(gid: str, fid_and_hash: str, request: Request):
     (SQLite lookups, directory scans, reading the archive), so FastAPI must
     run it in a threadpool. As an async handler it would block the single
     uvicorn event loop and stall every concurrent image request.
+
+    Read-only: the task is loaded with ``_load_task_readonly`` and never
+    saved back, so fetching an image cannot bump ``updated_at``.
     """
     xeH = request.app.state.xeH
 
@@ -58,87 +61,81 @@ def get_image(gid: str, fid_and_hash: str, request: Request):
     if not guid:
         raise HTTPException(status_code=404, detail="Gallery not found")
 
-    task = xeH._get_active_task(guid)
-    cold = task is None
-    if cold:
-        task = xeH._hydrate_task(guid)
+    task = xeH._load_task_readonly(guid)
 
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")
 
-    try:
-        # Get the actual fid (strip leading zeros for lookup)
-        lookup_fid = str(int(fid)) if fid.lstrip("0") else fid
+    # Get the actual fid (strip leading zeros for lookup)
+    lookup_fid = str(int(fid)) if fid.lstrip("0") else fid
 
-        # Validate file_hash matches. An empty map means this task predates
-        # the maps being persisted, so rebuild it once from the archive and
-        # write it back; a populated map that lacks this fid is a genuine 404.
-        task.ensure_file_maps()
-        expected_hash = task.fid_2_img_hash_map.get(lookup_fid, "")
-        if expected_hash and expected_hash != file_hash:
-            raise HTTPException(status_code=404, detail="Image hash mismatch (stale URL)")
+    # Validate file_hash matches. An empty map means this task predates
+    # the maps being persisted, so rebuild it once from the archive and
+    # write it back; a populated map that lacks this fid is a genuine 404.
+    # The repair is persisted without touching updated_at (touch=False).
+    task.ensure_file_maps(touch=False)
+    expected_hash = task.fid_2_img_hash_map.get(lookup_fid, "")
+    if expected_hash and expected_hash != file_hash:
+        raise HTTPException(status_code=404, detail="Image hash mismatch (stale URL)")
 
-        # Find the file
-        file_name = task.fid_2_file_name_map.get(lookup_fid, "")
-        task_dir = task.get_task_dir()
+    # Find the file
+    file_name = task.fid_2_file_name_map.get(lookup_fid, "")
+    task_dir = task.get_task_dir()
 
-        if not file_name:
-            # Fallback: try to find by fid prefix in task dir
-            if os.path.isdir(task_dir):
-                for f in sorted(os.listdir(task_dir)):
-                    if f.startswith(fid.zfill(len(fid))):
-                        file_name = f
-                        break
+    if not file_name:
+        # Fallback: try to find by fid prefix in task dir
+        if os.path.isdir(task_dir):
+            for f in sorted(os.listdir(task_dir)):
+                if f.startswith(fid.zfill(len(fid))):
+                    file_name = f
+                    break
 
-        if not file_name:
-            raise HTTPException(status_code=404, detail="Image file not found")
+    if not file_name:
+        raise HTTPException(status_code=404, detail="Image file not found")
 
-        file_path = os.path.join(task_dir, file_name)
+    file_path = os.path.join(task_dir, file_name)
 
-        if os.path.isfile(file_path):
-            return FileResponse(
-                file_path,
-                media_type=MIME_MAP.get(ext, "application/octet-stream"),
-                headers={"Cache-Control": IMMUTABLE_CACHE},
+    if os.path.isfile(file_path):
+        return FileResponse(
+            file_path,
+            media_type=MIME_MAP.get(ext, "application/octet-stream"),
+            headers={"Cache-Control": IMMUTABLE_CACHE},
+        )
+
+    # Try from archive zip. Stream in chunks: a gallery page can be tens of
+    # MB, and a single Response() body is written to the socket in one
+    # send() with no backpressure checkpoint, which stalls large transfers.
+    zip_path = f"{task_dir}.zip"
+    if os.path.isfile(zip_path):
+        try:
+            zf = zipfile.ZipFile(zip_path, "r")
+            info = zf.getinfo(file_name)
+        except (KeyError, OSError, zipfile.BadZipFile):
+            pass
+        else:
+            media_type = MIME_MAP.get(ext, "application/octet-stream")
+
+            def iter_zip_member():
+                try:
+                    with zf.open(info, "r") as member:
+                        while True:
+                            chunk = member.read(ARCHIVE_CHUNK_SIZE)
+                            if not chunk:
+                                break
+                            yield chunk
+                finally:
+                    zf.close()
+
+            headers = {"Cache-Control": IMMUTABLE_CACHE}
+            if info.file_size:
+                headers["Content-Length"] = str(info.file_size)
+            return StreamingResponse(
+                iter_zip_member(),
+                media_type=media_type,
+                headers=headers,
             )
 
-        # Try from archive zip. Stream in chunks: a gallery page can be tens of
-        # MB, and a single Response() body is written to the socket in one
-        # send() with no backpressure checkpoint, which stalls large transfers.
-        zip_path = f"{task_dir}.zip"
-        if os.path.isfile(zip_path):
-            try:
-                zf = zipfile.ZipFile(zip_path, "r")
-                info = zf.getinfo(file_name)
-            except (KeyError, OSError, zipfile.BadZipFile):
-                pass
-            else:
-                media_type = MIME_MAP.get(ext, "application/octet-stream")
-
-                def iter_zip_member():
-                    try:
-                        with zf.open(info, "r") as member:
-                            while True:
-                                chunk = member.read(ARCHIVE_CHUNK_SIZE)
-                                if not chunk:
-                                    break
-                                yield chunk
-                    finally:
-                        zf.close()
-
-                headers = {"Cache-Control": IMMUTABLE_CACHE}
-                if info.file_size:
-                    headers["Content-Length"] = str(info.file_size)
-                return StreamingResponse(
-                    iter_zip_member(),
-                    media_type=media_type,
-                    headers=headers,
-                )
-
-        raise HTTPException(status_code=404, detail="Image file not found on disk")
-    finally:
-        if cold:
-            xeH._dehydrate_task(guid)
+    raise HTTPException(status_code=404, detail="Image file not found on disk")
 
 
 def _archive_content_disposition(title: str, gid: str) -> str:
@@ -168,32 +165,26 @@ async def get_archive(gid: str, request: Request):
     if not guid:
         raise HTTPException(status_code=404, detail="Gallery not found")
 
-    task = xeH._get_active_task(guid)
-    cold = task is None
-    if cold:
-        task = xeH._hydrate_task(guid)
+    # Read-only: no _active_tasks registration, no save, no updated_at bump.
+    task = xeH._load_task_readonly(guid)
 
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")
 
-    try:
-        zip_path = f"{task.get_task_dir()}.zip"
-        if not os.path.isfile(zip_path):
-            # Try to create it on the fly
-            try:
-                zip_path, _ = task.make_archive(remove=False)
-            except Exception:
-                raise HTTPException(status_code=404, detail="Archive not available")
-
-        if not os.path.isfile(zip_path):
+    zip_path = f"{task.get_task_dir()}.zip"
+    if not os.path.isfile(zip_path):
+        # Try to create it on the fly
+        try:
+            zip_path, _ = task.make_archive(remove=False)
+        except Exception:
             raise HTTPException(status_code=404, detail="Archive not available")
 
-        title = task.meta.title if task.meta else gid
-        return FileResponse(
-            zip_path,
-            media_type="application/zip",
-            headers={"Content-Disposition": _archive_content_disposition(title, gid)},
-        )
-    finally:
-        if cold:
-            xeH._dehydrate_task(guid)
+    if not os.path.isfile(zip_path):
+        raise HTTPException(status_code=404, detail="Archive not available")
+
+    title = task.meta.title if task.meta else gid
+    return FileResponse(
+        zip_path,
+        media_type="application/zip",
+        headers={"Content-Disposition": _archive_content_disposition(title, gid)},
+    )
